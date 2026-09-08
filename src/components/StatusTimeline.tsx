@@ -25,8 +25,8 @@ function TimelineDot({ status, isLast }: { status: OrderStatus; isLast: boolean 
 
 /**
  * Chronological order status timeline (Received → Cleaning → Ready →
- * Delivered), with the timestamp of every recorded change. Used on the public
- * tracking page and the admin order detail page.
+ * Delivered), with the timestamp of every recorded change. Used on the customer
+ * account order detail page and the admin order detail page.
  */
 export function StatusTimeline({
   status,

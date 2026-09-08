@@ -82,7 +82,7 @@ export interface OrderWithCustomer extends Order {
   customer: Customer;
 }
 
-/** Full order detail for tracking + admin detail pages. */
+/** Full order detail for the customer account + admin detail pages. */
 export interface OrderDetail extends OrderWithCustomer {
   items: OrderItemWithService[];
   history: OrderStatusHistory[];

@@ -13,15 +13,25 @@ interface Row {
   quantity: number;
 }
 
+/** Saved profile passed down by the server when the customer is signed in. */
+export interface BookingDefaults {
+  full_name: string;
+  phone: string;
+  email: string;
+  address: string;
+}
+
 interface Props {
   services: PublicService[];
   live: boolean;
+  /** Prefill contact details from the signed-in customer's profile. */
+  defaults?: BookingDefaults | null;
 }
 
 const NOT_CONFIGURED_NOTE =
   "Online booking needs the database. Add your Supabase keys to .env.local (see the README), then reload.";
 
-export function BookingForm({ services, live }: Props) {
+export function BookingForm({ services, live, defaults }: Props) {
   const defaultServiceId = services[0]?.id ?? "";
   // Next key for added garment rows. Initial row always uses key 1 so the
   // server and client renders agree (a module-level counter broke hydration).
@@ -31,11 +41,13 @@ export function BookingForm({ services, live }: Props) {
     { key: 1, garment_label: "", service_id: defaultServiceId, quantity: 1 },
   ]);
 
+  // Prefill contact fields from the account profile when present; the pickup
+  // and garment details always start blank.
   const [contact, setContact] = useState({
-    full_name: "",
-    phone: "",
-    email: "",
-    address: "",
+    full_name: defaults?.full_name ?? "",
+    phone: defaults?.phone ?? "",
+    email: defaults?.email ?? "",
+    address: defaults?.address ?? "",
     pickup_date: "",
     pickup_time_window: "",
     special_instructions: "",
@@ -101,10 +113,10 @@ export function BookingForm({ services, live }: Props) {
     keySeq.current = 2;
     setRows([{ key: 1, garment_label: "", service_id: defaultServiceId, quantity: 1 }]);
     setContact({
-      full_name: "",
-      phone: "",
-      email: "",
-      address: "",
+      full_name: defaults?.full_name ?? "",
+      phone: defaults?.phone ?? "",
+      email: defaults?.email ?? "",
+      address: defaults?.address ?? "",
       pickup_date: "",
       pickup_time_window: "",
       special_instructions: "",
@@ -129,8 +141,8 @@ export function BookingForm({ services, live }: Props) {
         </span>
         <h2 className="mt-5 text-2xl font-bold text-slate-900">Pickup scheduled!</h2>
         <p className="mt-2 text-slate-600">
-          Thanks for choosing {site.name}. Save your order number to track
-          progress — you&apos;ll also need it with your phone number.
+          Thanks for choosing {site.name}. We&apos;ve saved this order to your
+          account — follow it from received to ready on your dashboard.
         </p>
         <p className="mt-6 rounded-2xl bg-white p-5 shadow-sm">
           <span className="block text-xs font-semibold uppercase tracking-wide text-slate-500">
@@ -159,6 +171,16 @@ export function BookingForm({ services, live }: Props) {
         <div className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-800">
           {NOT_CONFIGURED_NOTE}
         </div>
+      )}
+
+      {defaults?.full_name && (
+        <p className="rounded-xl border border-blue-200 bg-blue-50/70 px-4 py-3 text-sm text-blue-900">
+          Booking as{" "}
+          <span className="font-semibold">{defaults.full_name}</span> ·{" "}
+          <a href="/account" className="font-semibold underline underline-offset-2 hover:text-blue-700">
+            My orders
+          </a>
+        </p>
       )}
 
       {/* Contact */}
