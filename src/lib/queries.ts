@@ -2,11 +2,12 @@ import "server-only";
 
 import { getAdminClient, isDbAvailable } from "@/lib/supabase/admin";
 import { defaultServices } from "@/lib/site";
-import type {
-  OrderDetail,
-  OrderStatus,
-  OrderStatusHistory,
-  Service,
+import {
+  ORDER_STATUSES,
+  type OrderDetail,
+  type OrderStatus,
+  type OrderStatusHistory,
+  type Service,
 } from "@/lib/types";
 
 /**
@@ -34,29 +35,6 @@ interface RawItem {
   unit_price: number | string;
   created_at: string;
   service?: { name?: string | null } | null;
-}
-
-/** A listed order row: orders joined with customer (+ items, no history yet). */
-interface ListedRow {
-  id: string;
-  order_no: string;
-  customer_id: string;
-  status: OrderStatus;
-  pickup_date: string;
-  pickup_time_window: string;
-  special_instructions: string | null;
-  created_at: string;
-  updated_at: string;
-  customer: {
-    id: string;
-    full_name: string;
-    phone: string;
-    email: string | null;
-    address: string | null;
-    created_at: string;
-  };
-  items?: RawItem[];
-  history?: OrderStatusHistory[];
 }
 
 /** Flattens the nested `service: { name }` onto the item as `service_name`. */
@@ -212,27 +190,188 @@ async function loadOrderDetail(
   return { ...order, items, history: (history ?? []) as OrderStatusHistory[] };
 }
 
-/** Orders newest-first for the admin dashboard, optionally filtered by status. */
-export async function listOrders(
+/* ------------------------------ Admin dashboard ------------------------------ */
+
+/** Recent orders the dashboard cards/table consider. PostgREST caps a response
+ * at about this many rows anyway; counts below are reduced from this window. */
+const DASHBOARD_WINDOW = 1000;
+
+/** Cap on the whole-table order_no lookup for searches (see deepOrderNoLookup). */
+const DEEP_LOOKUP_LIMIT = 100;
+
+/** A customer as embedded on dashboard rows (summary only). */
+export interface AdminOrderCustomer {
+  id: string;
+  full_name: string;
+  phone: string;
+  email: string | null;
+  address: string | null;
+  created_at: string;
+}
+
+/** A dashboard row: order + its customer. Items are fetched per page instead. */
+export interface AdminOrderRow {
+  id: string;
+  order_no: string;
+  customer_id: string;
+  status: OrderStatus;
+  pickup_date: string;
+  pickup_time_window: string;
+  special_instructions: string | null;
+  created_at: string;
+  updated_at: string;
+  customer: AdminOrderCustomer;
+}
+
+export interface AdminDashboardResult {
+  /** Rows narrowed by search + the active status chip, newest first. */
+  rows: AdminOrderRow[];
+  /** Per-status counts over the search-narrowed pool (stable while a status
+   * chip narrows the table below). Includes cancelled. */
+  byStatus: Record<OrderStatus, number>;
+  /** Orders placed today within the search-narrowed pool. */
+  newToday: number;
+}
+
+/** Shared select: order columns plus the embedded customer (no items/history). */
+const ADMIN_ROW_SELECT = [
+  "id, order_no, customer_id, status, pickup_date, pickup_time_window,",
+  "special_instructions, created_at, updated_at,",
+  "customer:customers(id, full_name, phone, email, address, created_at)",
+].join(" ");
+
+/** PostgREST `ilike` treats `%`/`_` literally only when backslash-escaped. */
+function escapeLike(s: string): string {
+  return s.replace(/[\\%_]/g, (c) => `\\${c}`);
+}
+
+function emptyStatusCounts(): Record<OrderStatus, number> {
+  return Object.fromEntries(ORDER_STATUSES.map((s) => [s, 0])) as Record<
+    OrderStatus,
+    number
+  >;
+}
+
+function isToday(iso: string): boolean {
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return false;
+  const now = new Date();
+  return (
+    d.getFullYear() === now.getFullYear() &&
+    d.getMonth() === now.getMonth() &&
+    d.getDate() === now.getDate()
+  );
+}
+
+/** Does a dashboard row match the search? Order no / customer name use a
+ * case-insensitive substring; phone matches on digits only (rows are stored
+ * normalized to digits, so a formatted query still hits). */
+function matchesQuery(row: AdminOrderRow, q: string): boolean {
+  const needle = q.toLowerCase();
+  if (row.order_no.toLowerCase().includes(needle)) return true;
+  if (row.customer.full_name.toLowerCase().includes(needle)) return true;
+  const digits = q.replace(/\D/g, "");
+  return digits.length >= 3 && row.customer.phone.includes(digits);
+}
+
+/** Whole-table order_no lookup, newest first — reaches orders older than the
+ * recent window so a search by number still finds them. */
+async function deepOrderNoLookup(
   supabase: ReturnType<typeof getAdminClient>,
-  opts: { status?: OrderStatus | "all"; limit?: number } = {}
-): Promise<OrderDetail[]> {
-  let q = supabase
+  q: string
+): Promise<AdminOrderRow[]> {
+  const { data } = await supabase
     .from("orders")
-    .select("*, customer:customers(*), items:order_items(*, service:services(name))")
+    .select(ADMIN_ROW_SELECT)
+    .ilike("order_no", `%${escapeLike(q)}%`)
     .order("created_at", { ascending: false })
-    .limit(opts.limit ?? 200);
+    .limit(DEEP_LOOKUP_LIMIT);
+  return (data ?? []) as unknown as AdminOrderRow[];
+}
 
-  if (opts.status && opts.status !== "all") {
-    q = q.eq("status", opts.status);
+/**
+ * Data for the admin dashboard: the most recent ~1,000 orders (customer
+ * embedded, no items) reduced in JS — fine at a cleaners' scale. Search narrows
+ * by order no / customer name / phone; order-no matches older than the window
+ * are pulled in via an extra whole-table `ilike` lookup and merged, so typing an
+ * exact number always finds it. Stat counts come from the search-narrowed pool
+ * (all statuses); the caller applies `status` to filter the returned rows.
+ */
+export async function getAdminDashboard(
+  supabase: ReturnType<typeof getAdminClient>,
+  opts: { status?: OrderStatus | "all"; q?: string } = {}
+): Promise<AdminDashboardResult> {
+  const filter = opts.status ?? "all";
+  const q = (opts.q ?? "").trim();
+
+  // 1. Window: the most recent orders, newest first.
+  const { data: windowData, error: windowErr } = await supabase
+    .from("orders")
+    .select(ADMIN_ROW_SELECT)
+    .order("created_at", { ascending: false })
+    .limit(DASHBOARD_WINDOW);
+  if (windowErr) throw new Error("Could not load the dashboard.");
+  const windowRows = (windowData ?? []) as unknown as AdminOrderRow[];
+
+  // 2. Narrow the window by search (order no / name / phone).
+  const pool = q ? windowRows.filter((r) => matchesQuery(r, q)) : windowRows;
+
+  // 3. Stat counts over the search-narrowed pool, all statuses.
+  const byStatus = emptyStatusCounts();
+  for (const r of pool) byStatus[r.status] += 1;
+  const newToday = pool.filter((r) => isToday(r.created_at)).length;
+
+  // 4. Apply the active status chip to the table rows.
+  let rows = filter === "all" ? pool : pool.filter((r) => r.status === filter);
+
+  // 5. Merge whole-table order_no matches not already in the window, so a
+  //    number from before the ~1,000-order window still shows up.
+  if (q) {
+    const seen = new Set(rows.map((r) => r.id));
+    const merged: AdminOrderRow[] = [];
+    for (const row of [...rows, ...(await deepOrderNoLookup(supabase, q))]) {
+      if (seen.has(row.id)) continue;
+      if (filter !== "all" && row.status !== filter) continue;
+      seen.add(row.id);
+      merged.push(row);
+    }
+    merged.sort((a, b) => (a.created_at < b.created_at ? 1 : -1));
+    rows = merged;
+
+    // Belt-and-braces: if the (bounded) partial lookup didn't surface an exact
+    // order-number match, fetch it directly — the number is unique.
+    if (!rows.some((r) => r.order_no.toLowerCase() === q.toLowerCase())) {
+      const lookup = await supabase
+        .from("orders")
+        .select(ADMIN_ROW_SELECT)
+        .eq("order_no", q)
+        .maybeSingle();
+      const exact = (lookup.data ?? null) as AdminOrderRow | null;
+      if (exact && (filter === "all" || exact.status === filter)) {
+        if (!seen.has(exact.id)) rows = [exact, ...rows];
+      }
+    }
   }
-  const { data, error } = await q;
-  if (error) throw new Error("Could not load orders.");
 
-  const rows = (data ?? []) as ListedRow[];
-  return rows.map((row) => ({
-    ...row,
-    items: (row.items ?? []).map(withServiceName),
-    history: row.history ?? [],
-  }));
+  return { rows, byStatus, newToday };
+}
+
+/**
+ * Total item count (sum of quantities) per order for a set of order ids —
+ * fetched only for the orders on the dashboard page actually being shown.
+ */
+export async function getOrderItemCounts(
+  supabase: ReturnType<typeof getAdminClient>,
+  orderIds: string[]
+): Promise<Record<string, number>> {
+  const totals: Record<string, number> = {};
+  if (orderIds.length === 0) return totals;
+  const { data } = await supabase
+    .from("order_items")
+    .select("order_id, quantity")
+    .in("order_id", orderIds);
+  for (const item of data ?? []) {
+    totals[item.order_id] = (totals[item.order_id] ?? 0) + Number(item.quantity);
+  }
+  return totals;
 }
