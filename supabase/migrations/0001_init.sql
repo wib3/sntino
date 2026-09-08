@@ -31,18 +31,6 @@ begin
 end;
 $$;
 
--- Returns true when the current auth user is a member of public.admins.
--- SECURITY DEFINER so policy checks don't recurse into RLS on admins itself.
-create or replace function public.is_admin()
-returns boolean
-language sql
-stable
-security definer
-set search_path = public
-as $$
-  select exists (select 1 from public.admins a where a.user_id = auth.uid())
-$$;
-
 -- ---------------------------------------------------------------------------
 -- Tables
 -- ---------------------------------------------------------------------------
@@ -126,6 +114,19 @@ create table if not exists public.admins (
   email      text not null,
   created_at timestamptz not null default now()
 );
+
+-- Returns true when the current auth user is a member of public.admins.
+-- Defined after the admins table so SQL body validation passes at creation time.
+-- SECURITY DEFINER so policy checks don't recurse into RLS on admins itself.
+create or replace function public.is_admin()
+returns boolean
+language sql
+stable
+security definer
+set search_path = public
+as $$
+  select exists (select 1 from public.admins a where a.user_id = auth.uid())
+$$;
 
 -- ---------------------------------------------------------------------------
 -- Row Level Security
