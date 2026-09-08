@@ -249,11 +249,14 @@ try {
   // Search by order number (real user path: the search box on the dashboard).
   await page.waitForSelector('input[name="q"]', { timeout: WAIT_MS });
   await typeInto(page, 'input[name="q"]', orderNo);
-  await clickButton(page, "Search");
-  await page.waitForFunction(
-    () => location.search.includes("q="),
-    { timeout: WAIT_MS }
-  );
+  // Submitting the GET search form is a full-page navigation; wait for it to
+  // finish before asserting on the results, or the row check below races a
+  // mid-flight load and bails to the fallback on every run.
+  await Promise.all([
+    page.waitForNavigation({ waitUntil: "networkidle0", timeout: WAIT_MS }),
+    clickButton(page, "Search"),
+  ]);
+  await new Promise((r) => setTimeout(r, 500));
 
   // Prefer opening the order from the search results. Some dev / headless
   // environments don't render table rows reliably, so fall back to the order's
@@ -263,6 +266,13 @@ try {
     await waitForAnchor(page, orderNo);
     await clickAnchor(page, orderNo);
     openedFromSearch = true;
+    // The row link is a client-side route; wait for the order detail page to
+    // actually load before interacting. The order number text is present on the
+    // dashboard too, so waitForText alone below could race the navigation.
+    await page.waitForFunction(
+      () => location.pathname.startsWith("/admin/orders/"),
+      { timeout: WAIT_MS }
+    );
   } catch {
     const url = process.env.SUPABASE_URL ?? fileEnv.NEXT_PUBLIC_SUPABASE_URL;
     const key =

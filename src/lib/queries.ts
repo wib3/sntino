@@ -325,18 +325,17 @@ export async function getAdminDashboard(
   let rows = filter === "all" ? pool : pool.filter((r) => r.status === filter);
 
   // 5. Merge whole-table order_no matches not already in the window, so a
-  //    number from before the ~1,000-order window still shows up.
+  //    number from before the ~1,000-order window still shows up. Keep the
+  //    window rows as-is; only append deep-lookup rows that are genuinely new
+  //    (a dedupe set seeded with the current rows must not also drop them).
   if (q) {
-    const seen = new Set(rows.map((r) => r.id));
-    const merged: AdminOrderRow[] = [];
-    for (const row of [...rows, ...(await deepOrderNoLookup(supabase, q))]) {
-      if (seen.has(row.id)) continue;
-      if (filter !== "all" && row.status !== filter) continue;
-      seen.add(row.id);
-      merged.push(row);
-    }
-    merged.sort((a, b) => (a.created_at < b.created_at ? 1 : -1));
-    rows = merged;
+    const known = new Set(rows.map((r) => r.id));
+    const extra = (await deepOrderNoLookup(supabase, q)).filter(
+      (r) => !known.has(r.id) && (filter === "all" || r.status === filter)
+    );
+    rows = [...rows, ...extra].sort((a, b) =>
+      a.created_at < b.created_at ? 1 : -1
+    );
 
     // Belt-and-braces: if the (bounded) partial lookup didn't surface an exact
     // order-number match, fetch it directly — the number is unique.
@@ -348,7 +347,7 @@ export async function getAdminDashboard(
         .maybeSingle();
       const exact = (lookup.data ?? null) as AdminOrderRow | null;
       if (exact && (filter === "all" || exact.status === filter)) {
-        if (!seen.has(exact.id)) rows = [exact, ...rows];
+        rows = [exact, ...rows];
       }
     }
   }
