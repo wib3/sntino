@@ -12,11 +12,12 @@ actions / server components.
 > ## ⚠️ A feature update is mid-flight — read the [Resume map](#resume-map--emergency) first
 >
 > Customer **accounts + order dashboard + admin cleanup** ships in 4
-> checkpoints. Checkpoints 1–2 are committed and pushed; **checkpoint 3 (admin
-> stat cards + search + pagination) is done in `b2e9944`** (not yet pushed);
-> checkpoint 4 (smoke test rewrite) is pending. Migration **`0003`** must be
-> applied by hand in the Supabase SQL editor before sign-up / booking can be
-> tested at runtime.
+> checkpoints. Checkpoints 1–3 are committed and pushed (`b096267`, `fb4253b`,
+> `b2e9944`); checkpoint 4's smoke-test rewrite is committed in `099e1b7` but
+> has **not yet been run twice green** — do that before the next push (see
+> [Checkpoint 4 — what landed](#checkpoint-4--what-landed)). Migration **`0003`**
+> must be applied by hand in the Supabase SQL editor before sign-up / booking
+> can be tested at runtime.
 >
 > **Live document:** the sections below are updated at **every push**, so the
 > README always records where the work stands and what to do next (a fresh
@@ -70,7 +71,7 @@ The full approved plan (with every decision) lives at
 | 1 | Migration 0003, customer data layer, account auth pages/actions, middleware, header/nav, **remove phone-track feature** | `b096267` | ✅ done |
 | 2 | Booking gated to accounts (`/book` redirects guests), `createOrderAction` resolves the session user via `adoptOrCreateCustomer`, BookingForm prefill + "Booking as…" | `fb4253b` | ✅ done |
 | 3 | Admin dashboard: **stat cards + search + pagination** | `b2e9944` | ✅ done |
-| 4 | Rewrite `scripts/smoke.mjs` to the account flow; run green twice | — | ⏳ pending |
+| 4 | Rewrite `scripts/smoke.mjs` to the account flow; run green twice | `099e1b7` | 🚧 script written — **not yet run twice green** |
 
 > **Project conventions that govern every commit**
 > - **Push to GitHub after every checkpoint commit** (remote `git@…wib3/sntino.git`).
@@ -109,25 +110,41 @@ the search term, pagination (`PER_PAGE = 25`, prev/next links preserve `q` +
 database vs. no search/filter matches. Verified with `npx tsc --noEmit` and
 `eslint` — both clean.
 
-### Remaining after checkpoint 3 — checkpoint 4 (smoke test)
+### Checkpoint 4 — what landed
 
-`scripts/smoke.mjs` still walks the **old** `/track` flow and must mirror the
-real product path with two personas:
+`scripts/smoke.mjs` now walks the **account flow** end to end with two personas,
+driving the real UI (commit `099e1b7`, **not yet pushed**):
 
-1. Sign up a **fresh** customer through the UI at `/account/signup` (unique
-   email + phone per run) → lands on `/account` (empty dashboard).
-2. Book a pickup at `/book` (prefilled) → capture the order number.
-3. Navigate `/account`, assert the new order card shows with a status chip.
-4. Sign the customer out (header button), sign in as **admin**, **use the search
-   box** to find the order by number, open it, advance to Cleaning, assert the
-   flash. Keep the service-role detail-URL fallback for the dashboard list that
-   is flaky under headless.
-5. Run `npm run smoke -- <adminEmail> <adminPassword>` **twice green**, then
-   commit + push.
+1. Sign up a **fresh** customer through the UI at `/account/signup` — unique
+   `555…` phone + `smoke.<ts>@example.com` email per run → lands on `/account`
+   and asserts the empty "No orders yet" state.
+2. Book a pickup at `/book` (profile prefilled, "Booking as…" banner), then
+   capture the order number (`SNT-…`) from the success screen.
+3. Navigate `/account` and assert the new order card shows with a "Received"
+   chip.
+4. Sign the customer out (the `/account` dashboard's **Sign out** button, which
+   redirects to `/`), sign in as **admin** at `/admin/login`, **use the search
+   box** (`input[name="q"]` + Search) to find the order by number, open it from
+   the results, advance via **Mark cleaning**, and assert the
+   `updated to "cleaning"` flash. If the search-result row is flaky under
+   headless it falls back to the order's detail URL, resolved with the
+   service-role key from `.env.local` (same approach as `create-admin.mjs`).
+5. Exit 0 when every step passes; on failure it prints the failing page URL and
+   tail text before exiting 1.
 
-`src/lib/customer.ts` already has `getCustomerForUser(userId)` (used by the
-account session helper) and `adoptOrCreateCustomer(userId, input)` — the smoke
-sign-up can drive the real UI rather than the data layer.
+New helpers: `typeInto` (React-controlled inputs via the native value setter +
+`input` event), `clickButton` / `clickAnchor` by visible text, `waitForPath` /
+`waitForText` / `waitForAnchor`, and the `gotoReady` hydration wait. Every
+selector and label was checked against the current components — signup / booking
+/ admin login field ids, the "Afternoon" pickup-window option (resolved at
+runtime so the en dash can't drift), the chip text, and the Mark-cleaning button
++ flash string. `node --check scripts/smoke.mjs` passes.
+
+**Still to do** — run `npm run smoke -- <adminEmail> <adminPassword>` **twice
+green** against a live stack (dev server running + migration `0003` applied +
+real `.env.local` keys + system Chrome), then flip this row to done and push. A
+real run can't happen in a bare sandbox: it needs the Supabase project, keys,
+and a browser — this rewrite is the static half.
 
 ### Runtime verification checklist
 
