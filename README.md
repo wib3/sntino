@@ -11,12 +11,12 @@ actions / server components.
 
 > ## ⚠️ A feature update is mid-flight — read the [Resume map](#resume-map--emergency) first
 >
-> Customer **accounts + order dashboard + admin cleanup** is being shipped in 4
+> Customer **accounts + order dashboard + admin cleanup** ships in 4
 > checkpoints. Checkpoints 1–2 are committed and pushed; **checkpoint 3 (admin
-> stats/search/pagination) is in progress with uncommitted, not-yet-compiling
-> edits in the working tree**; checkpoint 4 (smoke test) is pending. Migration
-> **`0003`** must be applied by hand in the Supabase SQL editor before sign-up /
-> booking can be tested at runtime.
+> stat cards + search + pagination) is done in `b2e9944`** (not yet pushed);
+> checkpoint 4 (smoke test rewrite) is pending. Migration **`0003`** must be
+> applied by hand in the Supabase SQL editor before sign-up / booking can be
+> tested at runtime.
 >
 > **Live document:** the sections below are updated at **every push**, so the
 > README always records where the work stands and what to do next (a fresh
@@ -69,7 +69,7 @@ The full approved plan (with every decision) lives at
 |---|-------|----------------------------------|--------|
 | 1 | Migration 0003, customer data layer, account auth pages/actions, middleware, header/nav, **remove phone-track feature** | `b096267` | ✅ done |
 | 2 | Booking gated to accounts (`/book` redirects guests), `createOrderAction` resolves the session user via `adoptOrCreateCustomer`, BookingForm prefill + "Booking as…" | `fb4253b` | ✅ done |
-| 3 | Admin dashboard: **stat cards + search + pagination** | — | 🚧 **in progress** (uncommitted; see below) |
+| 3 | Admin dashboard: **stat cards + search + pagination** | `b2e9944` | ✅ done |
 | 4 | Rewrite `scripts/smoke.mjs` to the account flow; run green twice | — | ⏳ pending |
 
 > **Project conventions that govern every commit**
@@ -88,42 +88,26 @@ The full approved plan (with every decision) lives at
 >   Editor** by hand. `0003` adds `customers.user_id` — it **must be applied
 >   before** runtime testing of sign-up / booking writes.
 
-### Current uncommitted work — checkpoint 3
+### Checkpoint 3 — what landed
 
-Two files are edited but **not committed** and currently fail `tsc`:
+`src/lib/queries.ts` replaced `listOrders` with
+`getAdminDashboard(supabase, { status, q })`, which fetches the most recent
+~1,000 orders once (customer embedded, no items) and returns
+`{ rows, byStatus, newToday }`. Search narrows by order no / customer name /
+phone (case-insensitive; phone matches on digits, so a formatted number still
+hits); order-no matches **older than the window** are pulled in via an extra
+whole-table `ilike` lookup (plus an exact-match fallback) and merged, so typing
+a number always finds it. Stat counts come from the search-narrowed pool, so
+they stay stable while a status chip narrows the table below. Per-page item
+counts are fetched separately by the page via `getOrderItemCounts`.
 
-- `src/lib/queries.ts` — replaced `listOrders` with a new
-  `getAdminDashboard(supabase, { status, q, window? })` helper that fetches the
-  most recent orders (customer embedded, no items) once and returns
-  `{ byStatus, newToday, rows }`. Search narrows by order no / customer name /
-  phone; order-no matches **older than the window** are pulled in via an extra
-  whole-table `ilike` lookup and merged, so searching an exact number always
-  finds it. Item counts are fetched per page in the page component (not here).
-- `src/app/admin/(protected)/page.tsx` — rewritten: stat-card grid, GET search
-  form (`q`, keeps `status` via a hidden input), status filter chips that
-  preserve `q`, pagination (prev/next links preserve `q` + `status`,
-  `PER_PAGE = 25`), "Showing x–y of z" line, and empty states for
-  search/no-results.
-
-**Known type errors to fix before committing (as of the last check):**
-
-1. `page.tsx` — `filter` is inferred as `string`. Declare it explicitly:
-   ```ts
-   const rawStatus = String(sp.status ?? "all");
-   const filter: "all" | OrderStatus = isStatus(rawStatus) ? rawStatus : "all";
-   ```
-   (This also clears the `STATUS_LABEL[filter]` "implicit any" error in the
-   empty-state title.)
-2. `queries.ts` (both the summary select and the deep-search select) — supabase-js
-   types the embedded `customer:customers(id, full_name, phone)` as an **array**,
-   but PostgREST returns a single object (unique FK). Cast through unknown:
-   ```ts
-   const windowRows = (data ?? []) as unknown as AdminSummaryRow[];
-   // …and the same for the deep-search `data`.
-   ```
-
-**Then:** `npx tsc --noEmit` → clean; `npx eslint …` on the two files → clean;
-commit + push (checkpoint 3, no `Co-Authored-By`), then proceed to checkpoint 4.
+`src/app/admin/(protected)/page.tsx` renders the stat-card grid (New today +
+Received / Cleaning / Ready for pickup / Delivered), a GET search form that
+keeps the active status chip via a hidden input, status filter chips that keep
+the search term, pagination (`PER_PAGE = 25`, prev/next links preserve `q` +
+`status`), a "Showing x–y of z" line, and distinct empty states for an empty
+database vs. no search/filter matches. Verified with `npx tsc --noEmit` and
+`eslint` — both clean.
 
 ### Remaining after checkpoint 3 — checkpoint 4 (smoke test)
 
