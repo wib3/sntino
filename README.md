@@ -1,168 +1,342 @@
 # Sntino Cleaners
 
-A full-stack web app for a dry cleaning business — online booking, customer
-order tracking, an admin dashboard, and email notifications on status changes.
+A full-stack web app for a dry cleaning business — **customer accounts**, online
+booking, an order dashboard, an admin dashboard, and email notifications on
+status changes.
 
 **Stack:** Next.js 15 (App Router, React 19, TypeScript, Tailwind CSS v4) ·
-**Supabase** (Postgres + Auth, with Row Level Security) · deployed to **Vercel**.
-No separate backend server — all data access runs through Next.js server actions.
+**Supabase** (Postgres + Auth, with Row Level Security) · deployable to
+**Vercel**. No separate backend — data access runs through Next.js server
+actions / server components.
+
+> ## ⚠️ A feature update is mid-flight — read the [Resume map](#resume-map--emergency) first
+>
+> Customer **accounts + order dashboard + admin cleanup** is being shipped in 4
+> checkpoints. Checkpoints 1–2 are committed and pushed; **checkpoint 3 (admin
+> stats/search/pagination) is in progress with uncommitted, not-yet-compiling
+> edits in the working tree**; checkpoint 4 (smoke test) is pending. Migration
+> **`0003`** must be applied by hand in the Supabase SQL editor before sign-up /
+> booking can be tested at runtime.
+>
+> **Live document:** the sections below are updated at **every push**, so the
+> README always records where the work stands and what to do next (a fresh
+> Claude session can pick up from here even if the chat history is lost). If you
+> open this README and the status above doesn't match the latest commits, the
+> reminder was skipped — refresh it before anything else.
+
+---
 
 ## Features
 
 - **Public site** — Home, Services, Pricing, About, Contact.
-- **Book a pickup** — name/phone/address, pickup date + time window, a dynamic
-  garment list (per-item service + quantity) with a live price estimate, and
-  special instructions. Returns a friendly order number like `SNT-2026-0001`.
-- **Track an order** — enter **order number + phone** to see the status timeline
-  (Received → Cleaning → Ready for pickup → Delivered) with timestamps. No
-  account needed.
-- **Admin dashboard** (`/admin`) — staff sign in with email/password
-  (Supabase Auth), view incoming orders, filter by status, advance or cancel
-  orders (each change records history + notifies the customer), and manage the
-  service price list.
-- **Notifications** — emailed to the customer when an order changes status. If
-  `RESEND_API_KEY` is not set, it runs in *stub mode* and logs to the server
-  console instead.
-- **Row Level Security** — anonymous users get **no** direct table access. All
-  public flows go through the server-only service-role client (guarded by
-  validation in code); logged-in admins access data through RLS.
+- **Customer accounts** (`/account/signup`) — email + password, no email
+  provider needed (auth user is created pre-confirmed via the service role).
+  Signing up with a phone (or email) used on past guest orders **adopts those
+  orders** onto the account.
+- **Book a pickup** (`/book`, **requires sign-in**) — name/phone/address are
+  prefilled from the account profile, dynamic garment list (per-item service +
+  quantity) with a live price estimate, pickup date + window, special
+  instructions. Returns a friendly order number like `SNT-2026-0001`. The order
+  is attached to the signed-in customer and syncs their profile.
+- **My orders** (`/account`) — each account's dashboard: list of orders with a
+  status chip (Received → Cleaning → Ready for pickup → Delivered) and a detail
+  page with the full status timeline. Ownership is enforced server-side.
+- **Admin dashboard** (`/admin`) — staff sign in with Supabase Auth; stat cards
+  (New today / by status), **search** by order no / customer name / phone,
+  **status filter chips**, **pagination**, advance or cancel orders (records
+  history + notifies the customer), and manage the service price list.
+- **Notifications** — emailed to the customer on status change via Resend; in
+  *stub mode* (no `RESEND_API_KEY`) it logs to the server console.
+- **Security model** — RLS is **admin-only** (`is_admin()`); anonymous users get
+  no direct table access. Every public/customer flow runs through the server-only
+  **service-role** client with access guarded by validation in code (customer
+  reads are ownership-checked by `user_id`). See [Security model](#security-model).
 
-## Project layout
+---
 
-```
-middleware.ts                      refreshes the auth session, guards /admin
-supabase/migrations/0001_init.sql  schema + RLS + helpers
-supabase/migrations/0002_seed_services.sql
-scripts/create-admin.mjs           npm run create-admin -- email password
-src/lib/
-  site.ts             brand/business config (rename the business here)
-  env.ts              env access + "is configured" checks
-  supabase/           client / server / service-role clients
-  queries.ts          server-only read helpers
-  actions/            server actions (booking, admin)
-  validators.ts       zod schemas
-  notify.ts           email notification seam (Resend or stub)
-  require-admin.ts    admin session guard
-src/app/
-  (site)/             public pages (Home, Services, Pricing, About, Contact, Book, Track)
-  admin/              staff area (login + protected dashboard)
-```
+## Resume map — for restarting work after an interruption
 
-## Quick start (local dev, no database yet)
+**Goal in one line.** Replace the old "track by phone" experience with:
+customers sign up, every booking requires an account, orders appear on the
+customer's dashboard, and admins get stat cards + search + pagination.
+
+The full approved plan (with every decision) lives at
+`/home/student/.claude/plans/wise-squishing-boole.md`.
+
+### Checkpoint status
+
+| # | Scope | Commit (pushed to `origin/main`) | Status |
+|---|-------|----------------------------------|--------|
+| 1 | Migration 0003, customer data layer, account auth pages/actions, middleware, header/nav, **remove phone-track feature** | `b096267` | ✅ done |
+| 2 | Booking gated to accounts (`/book` redirects guests), `createOrderAction` resolves the session user via `adoptOrCreateCustomer`, BookingForm prefill + "Booking as…" | `fb4253b` | ✅ done |
+| 3 | Admin dashboard: **stat cards + search + pagination** | — | 🚧 **in progress** (uncommitted; see below) |
+| 4 | Rewrite `scripts/smoke.mjs` to the account flow; run green twice | — | ⏳ pending |
+
+> **Project conventions that govern every commit**
+> - **Push to GitHub after every checkpoint commit** (remote `git@…wib3/sntino.git`).
+> - **Keep this README current at every push.** Before each checkpoint commit,
+>   update the checkpoint table, the status banner and the "next" steps below so
+>   the README always says where the work is and what to do next. Commit the
+>   README refresh alongside (or just before) the checkpoint so the two never
+>   disagree.
+> - Commit messages are **plain** — never append a `Co-Authored-By:` trailer.
+> - **Never commit** `.env.local` (contains `SUPABASE_SERVICE_ROLE_KEY` + anon key).
+>   The GitHub PAT lives in git's credential store (`~/.git-credentials`), never
+>   in files or commit messages.
+> - **DDL cannot run from the app.** Schema changes go in
+>   `supabase/migrations/000N_*.sql` and are pasted into the Supabase **SQL
+>   Editor** by hand. `0003` adds `customers.user_id` — it **must be applied
+>   before** runtime testing of sign-up / booking writes.
+
+### Current uncommitted work — checkpoint 3
+
+Two files are edited but **not committed** and currently fail `tsc`:
+
+- `src/lib/queries.ts` — replaced `listOrders` with a new
+  `getAdminDashboard(supabase, { status, q, window? })` helper that fetches the
+  most recent orders (customer embedded, no items) once and returns
+  `{ byStatus, newToday, rows }`. Search narrows by order no / customer name /
+  phone; order-no matches **older than the window** are pulled in via an extra
+  whole-table `ilike` lookup and merged, so searching an exact number always
+  finds it. Item counts are fetched per page in the page component (not here).
+- `src/app/admin/(protected)/page.tsx` — rewritten: stat-card grid, GET search
+  form (`q`, keeps `status` via a hidden input), status filter chips that
+  preserve `q`, pagination (prev/next links preserve `q` + `status`,
+  `PER_PAGE = 25`), "Showing x–y of z" line, and empty states for
+  search/no-results.
+
+**Known type errors to fix before committing (as of the last check):**
+
+1. `page.tsx` — `filter` is inferred as `string`. Declare it explicitly:
+   ```ts
+   const rawStatus = String(sp.status ?? "all");
+   const filter: "all" | OrderStatus = isStatus(rawStatus) ? rawStatus : "all";
+   ```
+   (This also clears the `STATUS_LABEL[filter]` "implicit any" error in the
+   empty-state title.)
+2. `queries.ts` (both the summary select and the deep-search select) — supabase-js
+   types the embedded `customer:customers(id, full_name, phone)` as an **array**,
+   but PostgREST returns a single object (unique FK). Cast through unknown:
+   ```ts
+   const windowRows = (data ?? []) as unknown as AdminSummaryRow[];
+   // …and the same for the deep-search `data`.
+   ```
+
+**Then:** `npx tsc --noEmit` → clean; `npx eslint …` on the two files → clean;
+commit + push (checkpoint 3, no `Co-Authored-By`), then proceed to checkpoint 4.
+
+### Remaining after checkpoint 3 — checkpoint 4 (smoke test)
+
+`scripts/smoke.mjs` still walks the **old** `/track` flow and must mirror the
+real product path with two personas:
+
+1. Sign up a **fresh** customer through the UI at `/account/signup` (unique
+   email + phone per run) → lands on `/account` (empty dashboard).
+2. Book a pickup at `/book` (prefilled) → capture the order number.
+3. Navigate `/account`, assert the new order card shows with a status chip.
+4. Sign the customer out (header button), sign in as **admin**, **use the search
+   box** to find the order by number, open it, advance to Cleaning, assert the
+   flash. Keep the service-role detail-URL fallback for the dashboard list that
+   is flaky under headless.
+5. Run `npm run smoke -- <adminEmail> <adminPassword>` **twice green**, then
+   commit + push.
+
+`src/lib/customer.ts` already has `getCustomerForUser(userId)` (used by the
+account session helper) and `adoptOrCreateCustomer(userId, input)` — the smoke
+sign-up can drive the real UI rather than the data layer.
+
+### Runtime verification checklist
+
+1. Apply `0003_customer_accounts.sql` in the Supabase SQL editor.
+2. `npm run build` passes (type-check + lint clean).
+3. Guided browser pass: sign up → empty dashboard → book → order appears with
+   "Received" → sign out → admin sign in → stat cards show it → search by order
+   no finds it → advance to Cleaning → sign back in as customer → dashboard +
+   timeline show "Cleaning".
+4. Smoke twice green (checkpoint 4).
+
+### Environment & commands
+
+`.env.local` (gitignored) holds the real values for:
+`NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_ANON_KEY`,
+`SUPABASE_SERVICE_ROLE_KEY` (secret), plus optional `RESEND_API_KEY` /
+`NOTIFICATIONS_FROM`. Supabase project: `xbtlasafoupyqqohpvot`.
 
 ```bash
-npm install
-npm run dev
+npm run dev                                     # dev server on :3000 (turbopack)
+npm run build                                   # production build (type-check + lint)
+npx tsc --noEmit                                # type-check only (fast)
+npm run create-admin -- "email" "password"      # staff account (pre-confirmed)
+npm run smoke -- <adminEmail> <adminPassword>   # browser smoke (needs `npm run dev` running)
 ```
 
-Open http://localhost:3000. Every page renders using **placeholder keys** — the
-Services/Pricing pages show a curated menu and booking/tracking/admin explain
-that the database isn't connected yet. That's expected until you do step 2.
+---
 
-## 1. Local dev with a live database
+## Architecture & security model
 
-1. **Create a free Supabase project** at [supabase.com](https://supabase.com)
-   (e.g. `sntino`).
-2. **Run the migrations.** In the Supabase dashboard → **SQL Editor**, paste
-   and run `supabase/migrations/0001_init.sql`, then `0002_seed_services.sql`
-   (or, with the [Supabase CLI](https://supabase.com/docs/guides/cli):
-   `supabase link` then `supabase db push`).
-3. **Grab your keys.** Dashboard → **Project Settings → API**:
-   - Project URL → `NEXT_PUBLIC_SUPABASE_URL`
-   - `anon` public key → `NEXT_PUBLIC_SUPABASE_ANON_KEY`
-   - `service_role` key → `SUPABASE_SERVICE_ROLE_KEY` (keep secret!)
-4. **Copy `.env.example` to `.env.local`** and paste the real values in place of
-   the placeholders.
-5. **Create your first admin** (Supabase Auth needs a password hash, so this is
-   done with a script, not SQL):
-   ```bash
-   npm run create-admin -- "you@example.com" "a-strong-password"
-   ```
-6. Restart `npm run dev`, then sign in at
-   http://localhost:3000/admin/login.
-
-> **Auth settings:** because admins are created through the script (with the
-> email pre-confirmed), you don't need to enable any public sign-up. In
-> **Auth → Providers → Email**, leave email confirmation enabled or disabled —
-> it only affects future self-sign-ups, which the app doesn't expose.
-
-### What to try once connected
-
-1. `/book` → place an order → note the returned order number.
-2. `/track` → enter the order number + the phone used. Wrong phone → friendly
-   "not found"; correct phone → the timeline.
-3. `/admin` → sign in, open the order, click **Mark cleaning** → a history row
-   is added and the console shows `[notification stub]` (or a real email once
-   Resend is configured).
-4. RLS check: in the Supabase **SQL Editor** run
-   `select * from orders;` while signed out as `anon` is blocked — anon has no
-   policy on any table.
-
-## 2. Email notifications (optional)
-
-The notification seam lives in `src/lib/notify.ts`. With no key it logs:
-
-```
-[notification stub] order SNT-2026-0001 → cleaning ...
-```
-
-To send real email:
-
-1. Create a [Resend](https://resend.com) account and a project.
-2. Add a verified sender (or use Resend's default `onboarding@resend.dev`).
-3. Set in `.env.local`:
-   ```
-   RESEND_API_KEY=re_...
-   NOTIFICATIONS_FROM=Sntino Cleaners <onboarding@resend.dev>
-   ```
-4. Status changes now email the customer. Customers without an email on file
-   are skipped (with a console note).
-
-> Only orders whose customer gave an email can be emailed; phone-only customers
-> are logged. A future SMS provider (e.g. Twilio) could be added in `notify.ts`.
-
-## 3. Deploy to Vercel
-
-1. Push this folder to a GitHub/GitLab repo.
-2. Go to [vercel.com](https://vercel.com) → **New Project** → import the repo.
-   Vercel auto-detects Next.js.
-3. Under **Environment Variables** add the same four values used in step 1
-   (plus `RESEND_API_KEY` / `NOTIFICATIONS_FROM` if you set them):
-   - `NEXT_PUBLIC_SUPABASE_URL`
-   - `NEXT_PUBLIC_SUPABASE_ANON_KEY`
-   - `SUPABASE_SERVICE_ROLE_KEY`
-4. **Deploy.** Every push to the main branch redeploys automatically.
-
-Your public site is at the Vercel URL; the staff dashboard is at
-`/admin` (e.g. `https://your-app.vercel.app/admin`). If your Supabase project
-is in a different region, no code changes are needed — only the keys.
-
-## Renaming the business
-
-Everywhere the brand appears is driven by `src/lib/site.ts` (`name`,
-`tagline`, contact details, `defaultServices`). Edit that one file. The DB seed
-(`0002_seed_services.sql`) only needs to match if you add services in the admin
-panel and want a shared starting price list.
-
-## Notes & decisions
-
-- **No customer accounts.** Order status is checked with order number + phone
-  to keep friction near zero for customers. Admin access is via Supabase Auth,
-  gated by membership in the `admins` table.
-- **Where does RLS live?** Public inserts/lookups (booking, tracking,
-  services/pricing reads) run on the server through the service-role key, which
-  bypasses RLS — that's why every public server action re-validates its input.
-  Admin screens query through the logged-in user's session, so RLS is the
-  backstop that scopes them to "admins only".
-- Prices are snapshotted onto each order item at booking time, so editing a
+- **One Supabase Auth pool** for staff and customers. Roles are *membership
+  rows*, not auth roles: staff are rows in `public.admins`; customers are
+  `public.customers` rows that gain a `user_id → auth.users` link (migration
+  0003). `/account` is gated by middleware (any auth user) then resolved to the
+  `customers` row server-side.
+- **No RLS for customers.** RLS stays admin-only (`is_admin()` via a SECURITY
+  DEFINER helper). All customer/public flows use the **service-role client**
+  (`src/lib/supabase/admin.ts`, `getAdminClient()`) with access guarded in code:
+  - booking → session user from the cookie, then order attached by the resolved
+    `customers` row;
+  - order reads → explicit `user_id` ownership match before returning data;
+  - sign-up → `auth.admin.createUser({ email_confirm: true })` (same pattern as
+    `scripts/create-admin.mjs`), so self-sign-up works before Resend is wired.
+- **Two Supabase clients**: `src/lib/supabase/server.ts` `createClient()` = the
+  cookie-session SSR client (refreshes session, runs under RLS) for admin reads,
+  auth state and actions; `src/lib/supabase/admin.ts` = the service-role client
+  (bypasses RLS, **server-only**) for everything a customer does. A
+  `*-auth-token` cookie presence check in `hasAuthCookie()` gives the public
+  header cheap auth state without a network call.
+- Prices are **snapshotted onto each order item** at booking time, so editing a
   service later never rewrites old orders.
+- Admin dashboard reads are deliberately bounded to the most recent ~1,000
+  orders (PostgREST's default row cap) and reduced in JS — fine at a cleaners'
+  scale; the page labels the count accordingly and order-number search reaches
+  older rows via the deep lookup.
+
+### Database
+
+Migrations (apply by pasting each file into the Supabase SQL editor):
+
+- `0001_init.sql` — schema (services, customers, orders, order_items,
+  order_status_history, admins), RLS + `is_admin()`.
+- `0002_seed_services.sql` — curated service price list.
+- `0003_customer_accounts.sql` — adds `customers.user_id` (FK to `auth.users`,
+  `on delete set null`) + a partial unique index on non-null `user_id`. Legacy
+  guest rows keep `user_id NULL` (harmless orphans).
+
+---
+
+## Customer-account flow map
+
+Files: `src/lib/customer.ts`, `src/lib/require-customer.ts`,
+`src/lib/actions/account.ts`, `src/components/account/*`,
+`src/app/(site)/account/*`, parts of `src/lib/actions/booking.ts`,
+`src/components/BookingForm.tsx`, `src/app/(site)/book/page.tsx`,
+`middleware.ts`, `src/components/SiteHeader.tsx`.
+
+**Sign up** (`/account/signup` → `SignupForm` → `signupAction`)
+1. Validate `accountSchema` (name, email, normalized phone, password ≥ 8).
+2. Service-role `auth.admin.createUser({ email, password, email_confirm: true })`.
+   A 409 → "An account with that email already exists — sign in instead."
+3. `adoptOrCreateCustomer(userId, { full_name, phoneKey, email })` links past
+   orders and creates the `customers` row.
+4. Sign the cookie session in (`signInWithPassword`) → redirect to `next`
+   (validated internal path; from `/book` the visitor returns there).
+
+**Booking** (`/book` page gates first)
+1. Server component calls `getAccountSession()`; no user →
+   `redirect("/account/login?next=/book")`.
+2. Passes the customer profile to `BookingForm` as `defaults` (prefilled
+   contact + "Booking as {name} · My orders" banner).
+3. `createOrderAction` re-validates `bookingSchema`, resolves the caller with the
+   cookie session (`auth.getUser()`; none → "Please sign in to book."), then
+   `adoptOrCreateCustomer(user.id, { full_name, phoneKey, email, address })` to
+   get the owning `customerId` (updates the profile; adopts an unclaimed
+   phone/email row if the account has none yet).
+4. Inserts order → `order_items` (snapshotted `unit_price`) →
+   `order_status_history` ("received", "Order placed online") → notify stub.
+   Success screen links to `/account`.
+
+**Adoption rule** (`adoptOrCreateCustomer`, used by sign-up AND booking):
+(1) row already bound to `userId` → update profile; (2) unclaimed row matching
+normalized phone → adopt; (3) unclaimed row matching lowercased email → adopt;
+(4) insert a fresh bound row. Adoption only ever touches rows with `user_id IS
+NULL`, so it never steals another account's orders.
+
+**Dashboard** (`/account`, `requireAccountSession`)
+- Session user from cookie → `getCustomerForUser(user.id)` → orders via
+  `listOrdersForCustomer(customer.id)` (newest first). No `customers` row yet →
+  the empty "No orders yet — book a pickup" state.
+
+**Order detail** (`/account/orders/[id]`)
+- `getOrderDetailForCustomer(orderId, customerId)` reuses the shared
+  `loadOrderDetail` then returns `null` unless `detail.customer.id ===
+  customerId` (ownership enforced in code). Renders `StatusTimeline` +
+  garments + totals. Any non-owned id → `notFound()`.
+
+**Header / middleware**
+- `middleware.ts` matcher `["/admin/:path*", "/account/:path*"]`; refreshes the
+  session cookie, redirects unauthenticated visitors (open paths:
+  `/admin/login`, `/account/login`, `/account/signup`) with a `?next=` echo.
+- `SiteHeader` is async and uses `hasAuthCookie()`: signed in → "My orders";
+  signed out → "Sign in". Track-order nav is gone everywhere (footer, home CTA,
+  notify copy, booking success text all point at `/account`).
+
+---
+
+## Admin flow map
+
+Files: `src/app/admin/(protected)/page.tsx`, `src/lib/actions/admin.ts`,
+`src/app/admin/(protected)/orders/[id]/page.tsx`, `src/lib/require-admin.ts`,
+`src/app/admin/(protected)/services/*`, `src/lib/queries.ts`.
+
+- **Sign in** `/admin/login` → `getAdminSession()` verifies membership in
+  `admins` (RLS scopes the admin's own reads); pages redirect when absent.
+- **Dashboard** (`/admin`) → `getAdminDashboard(session.supabase, { status, q })`
+  (windowed; see checkpoint 3 notes) → stat cards (New today, Received,
+  Cleaning, Ready, Delivered) → chips with per-status counts → search form +
+  filter → paginated table (`PER_PAGE = 25`, item counts fetched only for the
+  page's ids). Order number → `/admin/orders/[id]`.
+- **Status change** (`updateStatusAction` on the detail page) advances/cancels,
+  inserts an `order_status_history` row (`changed_by` = admin auth user), then
+  calls `notifyStatusChange`. Terminal states can't change again.
+- **Services** manage the price list (rows live in `services`; edits apply to
+  future bookings only, since prices are snapshotted).
+
+**Notifications** (`src/lib/notify.ts`) — Resend if `RESEND_API_KEY` is set,
+otherwise a `[notification stub]` server log line. Copy points customers to
+`/account`, not `/track`.
+
+---
+
+## Setup & run (new machine)
+
+1. `npm install`, then `npm run dev`.
+2. Supabase keys in `.env.local` (see Environment & commands above).
+3. Apply migrations `0001`, `0002`, **and `0003`** in the SQL Editor.
+4. `npm run create-admin -- "you@example.com" "a-strong-password"`.
+5. Sign in at `/admin/login`; customer sign-up is live at `/account/signup`.
+
+**Try the full loop:** sign up at `/account/signup` → book at `/book` → watch
+`/account` → sign out → admin at `/admin/login` → search the order → advance its
+status → sign back in as the customer and see the timeline update.
+
+### Deploy to Vercel
+
+Import the repo; add the four env vars (`NEXT_PUBLIC_SUPABASE_URL`,
+`NEXT_PUBLIC_SUPABASE_ANON_KEY`, `SUPABASE_SERVICE_ROLE_KEY`, and
+`RESEND_API_KEY` / `NOTIFICATIONS_FROM` if used) in Project → Settings →
+Environment Variables; push to `main` to deploy. Public site + `/admin`.
+
+### Known limits / future notes
+
+- Admin stat cards & the recent-orders table cover the most recent ~1,000
+  orders (counts are reduced from that window). Search by order number reaches
+  older orders.
+- Supabase email confirmation is bypassed for self-sign-up (`email_confirm:
+  true`). Before a public launch, switch to real verification (needs Resend).
+- Admins who visit `/account` see the empty customer state unless they also have
+  a `customers` row — acceptable.
+- Phone-only customers can't be emailed (logged); an SMS seam could be added in
+  `notify.ts`.
 
 ## Troubleshooting
 
-- **Pages say "database isn't connected".** The keys in `.env.local` are still
-  placeholders (or the format check in `src/lib/env.ts` rejects them). Fill in
-  the real project URL and keys.
-- **`npm run create-admin` fails.** Confirm the URL + service-role key are real
-  and that migration `0001` created the `admins` table.
-- **Admin sign-in loops back to the login page.** The account isn't in the
-  `admins` table — run `npm run create-admin` again for that email.
+- **Pages say "database isn't connected".** `.env.local` keys are placeholders,
+  or `src/lib/env.ts` rejects their format. Fill in real values.
+- **`npm run create-admin` fails.** Confirm URL + service-role key are real and
+  migration `0001` created `admins`.
+- **Admin sign-in loops back to login.** The account isn't in `admins` — run
+  `create-admin` again for that email.
+- **Sign-up/booking writes fail or 500.** Most likely migration `0003`
+  (`customers.user_id`) hasn't been run in the SQL Editor.
+- **Smoke test fails after a code change.** It waits for network-idle + a short
+  settle before asserting (React hydration race). If a step goes flaky, follow
+  the same `gotoReady` + retry pattern used elsewhere in `scripts/smoke.mjs`.
