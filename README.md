@@ -15,8 +15,11 @@ actions / server components.
 > `b096267` (customer accounts), `fb4253b` (account-gated booking),
 > `b2e9944` (admin stat cards + search + pagination), and `099e1b7`
 > (smoke-test rewrite) — with the smoke test run **green twice** on a live
-> stack. Migration **`0003`** is applied. The checkpoint table below is the
-> record of where the work stands.
+> stack. Migration **`0003`** is applied. `0db2657` (after the checkpoint)
+> fixes a real admin-search bug the smoke uncovered — searching a recent
+> order number showed "No orders found" because the merge dropped in-window
+> matches; see *Where the work stands* below. The checkpoint table below is
+> the record of where the work stands.
 >
 > **Live document:** the sections below are updated at **every push**, so the
 > README always records where the work stands and what to do next (a fresh
@@ -88,6 +91,42 @@ The full approved plan (with every decision) lives at
 >   Editor** by hand. `0003` adds `customers.user_id` — it **must be applied
 >   before** runtime testing of sign-up / booking writes.
 
+### Where the work stands — Sep 8, 2026
+
+Everything is committed and pushed; `HEAD` is `0db2657`, tree clean.
+
+- **Smoke test is genuinely green (no fallback).** After the checkpoint-4 runs
+  I dug into why the smoke's admin-search step always used its detail-URL
+  fallback and it surfaced a real bug: in `getAdminDashboard` the search merge
+  pre-seeded a dedupe set with the current window rows and then skipped those
+  same rows — so searching by a **recent** order number rendered *No orders
+  found* (the stat cards still counted it, which is the tell). Fixed in
+  `0db2657` (`src/lib/queries.ts`): window rows are kept, only genuinely-new
+  deep-lookup rows are appended. The smoke's step 5 waits for the client-side
+  route to the order detail page and now **opens the order from the real
+  search results** — ran green twice after the fix (SNT-2026-0013 / 0014),
+  `… opened order from the search results` in both logs.
+- **Smoke-test data cleanup — in progress.** Every smoke run leaves a live
+  account + order behind. A read-only discovery (service-role client) found
+  the full scope: **12 orders** SNT-2026-0003…0014, **12 `customers` rows**
+  (full_name "Smoke Test", phones `555…`, emails `smoke.<7 digits>@example.com`
+  — 6 guest-era with `user_id NULL`, 6 linked to auth users), and **7 auth
+  users** in that email pattern (6 linked + 1 orphaned by the failed sign-up
+  before `0003` was applied). **Out of scope — keep:** the two "Wealth Ibe"
+  customer rows, the `e2etest@example.com` auth user, and both admins
+  (`smoke-admin@example.com`, the throwaway used by smoke runs — credentials
+  live in `/tmp/smoke-admin.env` on the dev machine — and the real
+  `ohealumeibewealth@gmail.com`). Deleting an admin's auth user cascades its
+  `admins` row, so auth deletion targets only the `smoke.<digits>` set.
+- **Next steps (for whoever resumes):** 1) re-run the read-only discovery to
+  confirm the scope hasn't drifted; 2) execute the validated cleanup — delete
+  the 12 orders (`order_items` + `order_status_history` cascade from
+  `orders.id`), then the 12 customers, then the 7 auth users via
+  `supabase.auth.admin.deleteUser(uid)`; 3) verify zero `smoke.*@example.com`
+  rows remain in customers/orders/auth and both admins still sign in;
+  4) update this bullet to *done*. Do **not** reset `order_no_seq` — the next
+  booking keeps numbering at SNT-2026-0015.
+
 ### Checkpoint 3 — what landed
 
 `src/lib/queries.ts` replaced `listOrders` with
@@ -125,9 +164,10 @@ driving the real UI (pushed in `099e1b7`):
    redirects to `/`), sign in as **admin** at `/admin/login`, **use the search
    box** (`input[name="q"]` + Search) to find the order by number, open it from
    the results, advance via **Mark cleaning**, and assert the
-   `updated to "cleaning"` flash. If the search-result row is flaky under
-   headless it falls back to the order's detail URL, resolved with the
-   service-role key from `.env.local` (same approach as `create-admin.mjs`).
+   `updated to "cleaning"` flash. Since `0db2657` the search results row
+   renders reliably and this path is exercised for real; the fallback to the
+   order's detail URL (resolved with the service-role key from `.env.local`,
+   as `create-admin.mjs` does) remains only as a headless safety net.
 5. Exit 0 when every step passes; on failure it prints the failing page URL and
    tail text before exiting 1.
 
