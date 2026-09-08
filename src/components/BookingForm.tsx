@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState, type FormEvent } from "react";
+import { useMemo, useRef, useState, type FormEvent } from "react";
 import { formatMoney, todayISO } from "@/lib/format";
 import { site } from "@/lib/site";
 import { createOrderAction, type BookingResult } from "@/lib/actions/booking";
@@ -21,12 +21,14 @@ interface Props {
 const NOT_CONFIGURED_NOTE =
   "Online booking needs the database. Add your Supabase keys to .env.local (see the README), then reload.";
 
-let nextKey = 1;
-
 export function BookingForm({ services, live }: Props) {
   const defaultServiceId = services[0]?.id ?? "";
+  // Next key for added garment rows. Initial row always uses key 1 so the
+  // server and client renders agree (a module-level counter broke hydration).
+  // Touched only in event handlers, never during render.
+  const keySeq = useRef(2);
   const [rows, setRows] = useState<Row[]>([
-    { key: nextKey++, garment_label: "", service_id: defaultServiceId, quantity: 1 },
+    { key: 1, garment_label: "", service_id: defaultServiceId, quantity: 1 },
   ]);
 
   const [contact, setContact] = useState({
@@ -60,9 +62,10 @@ export function BookingForm({ services, live }: Props) {
     setRows((rs) => rs.map((r) => (r.key === key ? { ...r, ...patch } : r)));
   }
   function addRow() {
+    const key = keySeq.current++;
     setRows((rs) => [
       ...rs,
-      { key: nextKey++, garment_label: "", service_id: defaultServiceId, quantity: 1 },
+      { key, garment_label: "", service_id: defaultServiceId, quantity: 1 },
     ]);
   }
   function removeRow(key: number) {
@@ -95,7 +98,8 @@ export function BookingForm({ services, live }: Props) {
   }
 
   function resetForm() {
-    setRows([{ key: nextKey++, garment_label: "", service_id: defaultServiceId, quantity: 1 }]);
+    keySeq.current = 2;
+    setRows([{ key: 1, garment_label: "", service_id: defaultServiceId, quantity: 1 }]);
     setContact({
       full_name: "",
       phone: "",
