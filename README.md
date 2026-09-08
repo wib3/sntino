@@ -9,15 +9,14 @@ status changes.
 **Vercel**. No separate backend — data access runs through Next.js server
 actions / server components.
 
-> ## ⚠️ A feature update is mid-flight — read the [Resume map](#resume-map--emergency) first
+> ## ✅ Accounts + order dashboard + admin cleanup — fully shipped
 >
-> Customer **accounts + order dashboard + admin cleanup** ships in 4
-> checkpoints. Checkpoints 1–3 are committed and pushed (`b096267`, `fb4253b`,
-> `b2e9944`); checkpoint 4's smoke-test rewrite is committed in `099e1b7` but
-> has **not yet been run twice green** — do that before the next push (see
-> [Checkpoint 4 — what landed](#checkpoint-4--what-landed)). Migration **`0003`**
-> must be applied by hand in the Supabase SQL editor before sign-up / booking
-> can be tested at runtime.
+> All four checkpoints are committed and pushed to `origin/main`:
+> `b096267` (customer accounts), `fb4253b` (account-gated booking),
+> `b2e9944` (admin stat cards + search + pagination), and `099e1b7`
+> (smoke-test rewrite) — with the smoke test run **green twice** on a live
+> stack. Migration **`0003`** is applied. The checkpoint table below is the
+> record of where the work stands.
 >
 > **Live document:** the sections below are updated at **every push**, so the
 > README always records where the work stands and what to do next (a fresh
@@ -71,7 +70,7 @@ The full approved plan (with every decision) lives at
 | 1 | Migration 0003, customer data layer, account auth pages/actions, middleware, header/nav, **remove phone-track feature** | `b096267` | ✅ done |
 | 2 | Booking gated to accounts (`/book` redirects guests), `createOrderAction` resolves the session user via `adoptOrCreateCustomer`, BookingForm prefill + "Booking as…" | `fb4253b` | ✅ done |
 | 3 | Admin dashboard: **stat cards + search + pagination** | `b2e9944` | ✅ done |
-| 4 | Rewrite `scripts/smoke.mjs` to the account flow; run green twice | `099e1b7` | 🚧 script written — **not yet run twice green** |
+| 4 | Rewrite `scripts/smoke.mjs` to the account flow; run green twice | `099e1b7` | ✅ done — ran green twice |
 
 > **Project conventions that govern every commit**
 > - **Push to GitHub after every checkpoint commit** (remote `git@…wib3/sntino.git`).
@@ -113,7 +112,7 @@ database vs. no search/filter matches. Verified with `npx tsc --noEmit` and
 ### Checkpoint 4 — what landed
 
 `scripts/smoke.mjs` now walks the **account flow** end to end with two personas,
-driving the real UI (commit `099e1b7`, **not yet pushed**):
+driving the real UI (pushed in `099e1b7`):
 
 1. Sign up a **fresh** customer through the UI at `/account/signup` — unique
    `555…` phone + `smoke.<ts>@example.com` email per run → lands on `/account`
@@ -140,11 +139,10 @@ selector and label was checked against the current components — signup / booki
 runtime so the en dash can't drift), the chip text, and the Mark-cleaning button
 + flash string. `node --check scripts/smoke.mjs` passes.
 
-**Still to do** — run `npm run smoke -- <adminEmail> <adminPassword>` **twice
-green** against a live stack (dev server running + migration `0003` applied +
-real `.env.local` keys + system Chrome), then flip this row to done and push. A
-real run can't happen in a bare sandbox: it needs the Supabase project, keys,
-and a browser — this rewrite is the static half.
+**Verified** — ran green twice against a live stack (dev server + migration
+`0003` applied + real `.env.local` keys + system Chrome) on **Sep 8, 2026**:
+each run exited 0 with `SMOKE TEST PASSED — SNT-… created & advanced.`
+Checkpoint 4 is done; this section and the table above are the record.
 
 ### Runtime verification checklist
 
