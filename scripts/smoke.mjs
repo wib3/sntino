@@ -2,27 +2,31 @@
 /**
  * End-to-end smoke test for Sntino Cleaners.
  *
- * Drives the REAL UI in headless Chrome and walks the whole customer path:
+ * Drives the REAL UI in headless Chrome and walks the current customer path:
  *
- *   1. /book        → place a pickup order, capture the SNT order number
- *   2. /track       → look the order up by number + phone (public)
- *   3. /admin/login → sign in as staff
- *   4. order detail → advance the order to "cleaning"
+ *   1. /account/signup → create a fresh customer account (unique email/phone)
+ *   2. /book          → book a pickup (profile is prefilled), capture SNT number
+ *   3. /account       → dashboard shows the new order card with a status chip
+ *   4. sign out, sign in as admin, SEARCH by order number, open it, advance to
+ *      "cleaning" and confirm the flash.
  *
  *   node scripts/smoke.mjs <adminEmail> <adminPassword>
  *
  * Prereqs: the app is running (e.g. `npm run dev`) and reachable at BASE_URL
- * (default http://localhost:3000), and .env.local has the Supabase keys.
- * Uses your system Chrome — no browser download needed.
+ * (default http://localhost:3000), .env.local has the Supabase keys, and
+ * migration `0003_customer_accounts.sql` has been applied in the Supabase SQL
+ * editor (sign-up/booking write `customers.user_id`). Uses your system Chrome —
+ * no browser download needed.
  *
  * Each page is loaded with `networkidle0` plus a short grace period so React
  * has hydrated before we type/click — otherwise a submit button can fire a
  * native form post before the JS handlers attach.
  *
- * Step 4 opens the order from the admin dashboard list when it renders, and
- * falls back to navigating straight to the order's detail URL (resolved with
- * the service-role key from .env.local, as create-admin.mjs does). Exits 0
- * when every step passes, 1 on any failure.
+ * Step 4 opens the order from the admin dashboard search results when it
+ * renders, and falls back to navigating straight to the order's detail URL
+ * (resolved with the service-role key from .env.local, as create-admin.mjs
+ * does) — the dashboard table can be flaky under headless. Exits 0 when every
+ * step passes, 1 on any failure.
  */
 import { existsSync, readFileSync } from "node:fs";
 import puppeteer from "puppeteer-core";
@@ -55,11 +59,12 @@ function loadDotEnv(path) {
 }
 const fileEnv = loadDotEnv(".env.local");
 
-// Unique-ish customer so every run creates a fresh order + customer.
+// Unique customer per run so every pass creates a fresh auth user + order.
 const digits = String(Date.now()).slice(-7);
 const phone = `555${digits}`; // 10 digits, canonical form
 const email = `smoke.${digits}@example.com`;
 const fullName = "Smoke Test";
+const password = "smoke-pass-123";
 
 const CHROME_CANDIDATES = [
   process.env.CHROME_PATH,
@@ -125,6 +130,38 @@ async function waitForText(page, needle) {
   );
 }
 
+async function waitForAnchor(page, needle, timeout = 15_000) {
+  await page.waitForFunction(
+    (n) =>
+      [...document.querySelectorAll("a")].some((el) =>
+        el.textContent.includes(n)
+      ),
+    { timeout },
+    needle
+  );
+}
+
+/** Click the first link whose visible text contains `needle`. */
+async function clickAnchor(page, needle) {
+  const clicked = await page.evaluate((n) => {
+    const a = [...document.querySelectorAll("a")].find((el) =>
+      el.textContent.includes(n)
+    );
+    if (!a) return false;
+    a.click();
+    return true;
+  }, needle);
+  if (!clicked) throw new Error(`Could not find a link containing "${needle}"`);
+}
+
+async function waitForPath(page, path) {
+  await page.waitForFunction(
+    (p) => location.pathname === p,
+    { timeout: WAIT_MS },
+    path
+  );
+}
+
 /** Load a route and give React time to hydrate before we interact. */
 async function gotoReady(page, url) {
   await page.goto(url, { waitUntil: "networkidle0", timeout: WAIT_MS });
@@ -146,79 +183,92 @@ try {
   const page = await browser.newPage();
   page.setDefaultTimeout(WAIT_MS);
 
-  /* ------------------------- 1. Book a pickup ------------------------- */
-  step("1. Book a pickup at /book");
-  await gotoReady(page, `${BASE_URL}/book`);
+  /* ------------- 1. Sign up a fresh customer (empty dashboard) ------------- */
+  step(`1. Sign up ${fullName} at /account/signup`);
+  await gotoReady(page, `${BASE_URL}/account/signup`);
   await page.waitForSelector("#full_name", { timeout: WAIT_MS });
   await typeInto(page, "#full_name", fullName);
-  await typeInto(page, "#phone", phone);
   await typeInto(page, "#email", email);
+  await typeInto(page, "#phone", phone);
+  await typeInto(page, "#password", password);
+  await clickButton(page, "Create account");
+  await waitForPath(page, "/account");
+  await waitForText(page, "No orders yet");
+  ok(`Signed up ${email} and landed on the empty dashboard`);
+
+  /* ---------------- 2. Book a pickup at /book (prefilled) ----------------- */
+  step(`2. Book a pickup at /book`);
+  await gotoReady(page, `${BASE_URL}/book`);
+  await waitForText(page, "Booking as");
   await typeInto(page, "#address", "1 Smoke Street");
   await typeInto(page, "#pickup_date", tomorrowISO());
-  await page.select("#pickup_time_window", "Afternoon (2:00 – 5:00 PM)");
+  // Read the exact option value at runtime (labels carry an en dash) and pick a
+  // defined window, rather than embedding the string and risking a typo.
+  const windowValue = await page.evaluate(() => {
+    const sel = document.querySelector("#pickup_time_window");
+    const opt = [...sel.options].find((o) =>
+      o.textContent.trim().startsWith("Afternoon")
+    );
+    return opt ? opt.value : null;
+  });
+  if (!windowValue) throw new Error('No "Afternoon" pickup window option found.');
+  await page.select("#pickup_time_window", windowValue);
   await typeInto(page, "#g_1", "Smoke-test dress shirt");
   await typeInto(page, "#q_1", "1");
   await clickButton(page, "Schedule pickup");
 
   await waitForText(page, "Pickup scheduled!");
   const orderNo = await page.evaluate(() => {
-    const m = document.body.innerText.match(/SNT-\d{4}-\d{4}/);
+    const m = document.body.innerText.match(/\bSNT-\d{4}-\d+\b/);
     return m ? m[0] : null;
   });
   if (!orderNo) throw new Error("Booking succeeded but no order number shown.");
   ok(`Order placed → ${orderNo} (phone ${phone})`);
 
-  /* ------------------------ 2. Track the order ------------------------ */
-  step("2. Track the order at /track");
-  await gotoReady(page, `${BASE_URL}/track`);
-  await page.waitForSelector("#order_no", { timeout: WAIT_MS });
-  await typeInto(page, "#order_no", orderNo);
-  await typeInto(page, "#phone", phone);
-  await clickButton(page, "Track order");
-  await waitForText(page, `For ${fullName}`);
-  ok(`Tracking shows order for ${fullName}`);
+  /* -------------- 3. The order shows on the customer dashboard ------------ */
+  step(`3. Confirm ${orderNo} appears on /account`);
+  await gotoReady(page, `${BASE_URL}/account`);
+  await waitForText(page, orderNo);
+  await waitForText(page, "Received");
+  ok(`Dashboard shows the new order with a Received chip`);
 
-  /* --------------------- 3. Sign in as an admin ----------------------- */
-  step("3. Sign in at /admin");
+  /* ------------- 4. Sign out, sign in as admin, search & advance ---------- */
+  step("4. Sign out and sign in as admin");
+  await clickButton(page, "Sign out");
+  await waitForPath(page, "/");
   await gotoReady(page, `${BASE_URL}/admin/login`);
   await page.waitForSelector('input[name="email"]', { timeout: WAIT_MS });
   await typeInto(page, 'input[name="email"]', adminEmail);
   await typeInto(page, 'input[name="password"]', adminPassword);
   await clickButton(page, "Sign in");
+  await waitForPath(page, "/admin");
+  ok("Signed in and landed on the admin dashboard");
+
+  step(`5. Search for ${orderNo}, open it and advance to cleaning`);
+
+  // Search by order number (real user path: the search box on the dashboard).
+  await page.waitForSelector('input[name="q"]', { timeout: WAIT_MS });
+  await typeInto(page, 'input[name="q"]', orderNo);
+  await clickButton(page, "Search");
   await page.waitForFunction(
-    () => location.pathname === "/admin",
+    () => location.search.includes("q="),
     { timeout: WAIT_MS }
   );
-  ok("Signed in and landed on the dashboard");
 
-  /* ----------------- 4. Advance the order to cleaning ----------------- */
-  step(`4. Advance ${orderNo} to cleaning`);
-
-  // Prefer opening it from the dashboard list (real user path). Some dev /
-  // headless environments don't render the table rows reliably, so fall back
-  // to the order's detail URL resolved via the service-role key.
-  let openedFromList = false;
+  // Prefer opening the order from the search results. Some dev / headless
+  // environments don't render table rows reliably, so fall back to the order's
+  // detail URL resolved via the service-role key.
+  let openedFromSearch = false;
   try {
-    await page.waitForFunction(
-      (no) =>
-        [...document.querySelectorAll("a")].some(
-          (el) => el.textContent.trim() === no
-        ),
-      { timeout: 12_000 },
-      orderNo
-    );
-    await page.evaluate((no) => {
-      const a = [...document.querySelectorAll("a")].find(
-        (el) => el.textContent.trim() === no
-      );
-      a.click();
-    }, orderNo);
-    openedFromList = true;
+    await waitForAnchor(page, orderNo);
+    await clickAnchor(page, orderNo);
+    openedFromSearch = true;
   } catch {
     const url = process.env.SUPABASE_URL ?? fileEnv.NEXT_PUBLIC_SUPABASE_URL;
     const key =
       process.env.SUPABASE_SERVICE_ROLE_KEY ?? fileEnv.SUPABASE_SERVICE_ROLE_KEY;
-    if (!url || !key) throw new Error("Order not on dashboard and no Supabase key to resolve it.");
+    if (!url || !key)
+      throw new Error("Order not in search results and no Supabase key to resolve it.");
     const supabase = createClient(url, key, { auth: { persistSession: false } });
     const { data } = await supabase
       .from("orders")
@@ -228,7 +278,11 @@ try {
     if (!data?.id) throw new Error(`Could not resolve ${orderNo} to an id.`);
     await gotoReady(page, `${BASE_URL}/admin/orders/${data.id}`);
   }
-  console.log(openedFromList ? "  … opened order from dashboard list" : "  … opened order detail directly");
+  console.log(
+    openedFromSearch
+      ? "  … opened order from the search results"
+      : "  … opened order detail directly (search-row fallback)"
+  );
 
   await waitForText(page, orderNo);
   await clickButton(page, "Mark cleaning");
