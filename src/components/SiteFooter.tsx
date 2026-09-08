@@ -5,7 +5,7 @@ const FOOTER_NAV = [
   { href: "/services", label: "Services" },
   { href: "/pricing", label: "Pricing" },
   { href: "/book", label: "Book a pickup" },
-  { href: "/track", label: "Track an order" },
+  { href: "/account", label: "My orders" },
   { href: "/about", label: "About us" },
   { href: "/contact", label: "Contact" },
 ];

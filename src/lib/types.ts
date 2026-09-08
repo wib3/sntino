@@ -30,6 +30,8 @@ export interface Customer {
   phone: string;
   email: string | null;
   address: string | null;
+  /** Auth user link (migration 0003); absent on legacy guest rows / older fetches. */
+  user_id?: string | null;
   created_at: string;
 }
 

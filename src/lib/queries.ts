@@ -1,7 +1,6 @@
 import "server-only";
 
 import { getAdminClient, isDbAvailable } from "@/lib/supabase/admin";
-import { normalizePhone } from "@/lib/validators";
 import { defaultServices } from "@/lib/site";
 import type {
   OrderDetail,
@@ -132,38 +131,58 @@ export async function getActiveServiceById(id: string): Promise<PublicService | 
   return data ? toPublic(data) : null;
 }
 
-/**
- * Public tracking lookup: only returns the order when the supplied order
- * number AND phone match. Any mismatch returns null (no data leaked).
- */
-export async function getOrderForTracking(
-  orderNo: string,
-  phone: string
-): Promise<OrderDetail | null> {
-  if (!isDbAvailable()) return null;
-  const supabase = getAdminClient();
-
-  const { data: order } = await supabase
-    .from("orders")
-    .select("id")
-    .eq("order_no", orderNo)
-    .maybeSingle();
-  if (!order) return null;
-
-  const detail = await loadOrderDetail(supabase, order.id);
-  if (!detail) return null;
-  if (normalizePhone(detail.customer.phone) !== normalizePhone(phone)) {
-    return null;
-  }
-  return detail;
-}
-
 /** Full order + items (with service names) + history, for admin detail pages. */
 export async function getOrderDetailById(
   supabase: ReturnType<typeof getAdminClient>,
   orderId: string
 ): Promise<OrderDetail | null> {
   return loadOrderDetail(supabase, orderId);
+}
+
+/** A customer's order as shown on their account dashboard (no full detail). */
+export interface CustomerOrderRow {
+  id: string;
+  order_no: string;
+  status: OrderStatus;
+  pickup_date: string;
+  pickup_time_window: string;
+  created_at: string;
+  items: { quantity: number; unit_price: number | string }[];
+}
+
+/**
+ * Recent orders for one customer (service role — caller has already verified
+ * the session user owns `customerId`). Newest first.
+ */
+export async function listOrdersForCustomer(
+  customerId: string
+): Promise<CustomerOrderRow[]> {
+  const supabase = getAdminClient();
+  const { data, error } = await supabase
+    .from("orders")
+    .select(
+      "id, order_no, status, pickup_date, pickup_time_window, created_at, items:order_items(quantity, unit_price)"
+    )
+    .eq("customer_id", customerId)
+    .order("created_at", { ascending: false })
+    .limit(100);
+  if (error) throw new Error("Could not load your orders.");
+  return (data ?? []) as CustomerOrderRow[];
+}
+
+/**
+ * Full order detail for a customer, but only when the order actually belongs
+ * to that customer. Ownership is enforced here in code (service role bypasses
+ * RLS), so any other order returns null.
+ */
+export async function getOrderDetailForCustomer(
+  orderId: string,
+  customerId: string
+): Promise<OrderDetail | null> {
+  const supabase = getAdminClient();
+  const detail = await loadOrderDetail(supabase, orderId);
+  if (!detail || detail.customer.id !== customerId) return null;
+  return detail;
 }
 
 async function loadOrderDetail(

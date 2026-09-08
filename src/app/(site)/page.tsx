@@ -24,7 +24,7 @@ const STEPS = [
   {
     n: "3",
     title: "Track & collect",
-    body: "Follow your order by number at every step, then collect when it says ready.",
+    body: "Watch your order move from received to ready on your account dashboard, then collect when we say it's ready.",
   },
 ];
 
@@ -231,10 +231,10 @@ export default async function HomePage() {
               Schedule a pickup
             </Link>
             <Link
-              href="/track"
+              href="/account"
               className="inline-flex items-center rounded-lg border border-blue-300 px-6 py-3 text-sm font-semibold text-white transition hover:bg-blue-600"
             >
-              Track an order
+              My orders
             </Link>
           </div>
         </div>

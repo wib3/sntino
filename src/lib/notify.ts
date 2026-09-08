@@ -30,8 +30,8 @@ function bodyFor(p: StatusChangePayload): { text: string; html: string } {
     `Your order ${p.orderNo} is now: ${STATUS_LABEL[p.status]}.`,
     p.pickupDate ? `Pickup was scheduled for ${p.pickupDate}.` : "",
     ``,
-    `Track it any time with your order number and phone number:`,
-    `https://sntino.example.com/track`,
+    `Sign in to your account to follow this order:`,
+    `https://sntino.example.com/account`,
     ``,
     `— ${site.name}, ${site.contact.phone}`,
   ]
@@ -44,8 +44,8 @@ function bodyFor(p: StatusChangePayload): { text: string; html: string } {
       <p>Hi ${p.customerName},</p>
       <p>Your order <strong>${p.orderNo}</strong> is now:
         <strong style="color:#1d4ed8">${STATUS_LABEL[p.status]}</strong>.</p>
-      <p>Track it any time with your order number and phone number on our
-        <a href="https://sntino.example.com/track">order tracking page</a>.</p>
+      <p>Sign in to your account to follow this order on our
+        <a href="https://sntino.example.com/account">order page</a>.</p>
       <p style="color:#64748b;font-size:13px;border-top:1px solid #e2e8f0;padding-top:12px">
         ${site.name} · ${site.contact.phone}<br/>${site.contact.address}, ${site.contact.city}
       </p>

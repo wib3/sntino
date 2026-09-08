@@ -4,10 +4,14 @@ import { env, isSupabaseConfigured } from "@/lib/env";
 
 /**
  * Middleware keeps the Supabase auth session cookie fresh and redirects
- * unauthenticated visitors away from /admin. The DB-level admin membership
- * check happens server-side in lib/require-admin.ts (middleware can't reach
- * Postgres reliably).
+ * unauthenticated visitors away from /admin and /account. DB-level membership
+ * (staff in `admins`, customers via `customers.user_id`) is checked server-side
+ * in lib/require-admin.ts / lib/require-customer.ts (middleware can't reach
+ * Postgres reliably). Admin and customer areas share one Supabase Auth pool.
  */
+const ADMIN_LOGIN = "/admin/login";
+const ACCOUNT_OPEN = ["/account/login", "/account/signup"];
+
 export async function updateSession(request: NextRequest) {
   let supabaseResponse = NextResponse.next({ request });
 
@@ -38,14 +42,23 @@ export async function updateSession(request: NextRequest) {
     } = await supabase.auth.getUser();
 
     const path = request.nextUrl.pathname;
-    const isProtectedAdmin =
-      path.startsWith("/admin") && path !== "/admin/login";
-
-    if (isProtectedAdmin && !user) {
+    const next = (dest: string) => {
       const url = request.nextUrl.clone();
-      url.pathname = "/admin/login";
+      url.pathname = dest;
       url.searchParams.set("next", path);
       return NextResponse.redirect(url);
+    };
+
+    if (path.startsWith("/admin") && path !== ADMIN_LOGIN && !user) {
+      return next(ADMIN_LOGIN);
+    }
+
+    if (
+      path.startsWith("/account") &&
+      !ACCOUNT_OPEN.some((p) => path === p || path.startsWith(p + "/")) &&
+      !user
+    ) {
+      return next("/account/login");
     }
   }
 
@@ -55,5 +68,5 @@ export async function updateSession(request: NextRequest) {
 export default updateSession;
 
 export const config = {
-  matcher: ["/admin/:path*"],
+  matcher: ["/admin/:path*", "/account/:path*"],
 };

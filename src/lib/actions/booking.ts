@@ -1,25 +1,18 @@
 "use server";
 
 import { getAdminClient, isDbAvailable } from "@/lib/supabase/admin";
-import { getOrderForTracking } from "@/lib/queries";
 import { notifyStatusChange } from "@/lib/notify";
 import {
   bookingSchema,
   normalizePhone,
   firstIssueMessage,
-  trackingSchema,
   type BookingInput,
-  type TrackingInput,
 } from "@/lib/validators";
-import type { OrderDetail } from "@/lib/types";
 
 const NOT_CONFIGURED =
   "The database isn't connected yet. Add your Supabase keys to .env.local (see the README), then reload this page.";
 
 export type BookingResult = { ok: true; orderNo: string } | { ok: false; error: string };
-export type TrackingResult =
-  | { ok: true; order: OrderDetail }
-  | { ok: false; error: string };
 
 /**
  * Places a new order from the public booking form. Runs through the
@@ -125,27 +118,4 @@ export async function createOrderAction(input: BookingInput): Promise<BookingRes
   });
 
   return { ok: true, orderNo: orderRow.order_no };
-}
-
-/**
- * Public tracking lookup: order number + phone. Mismatches and unknown orders
- * return the same friendly error so no order data is ever exposed.
- */
-export async function trackOrderAction(input: TrackingInput): Promise<TrackingResult> {
-  if (!isDbAvailable()) return { ok: false, error: NOT_CONFIGURED };
-
-  const parsed = trackingSchema.safeParse(input);
-  if (!parsed.success) return { ok: false, error: firstIssueMessage(parsed.error) };
-
-  const order = await getOrderForTracking(
-    parsed.data.order_no.trim(),
-    parsed.data.phone
-  );
-  if (!order) {
-    return {
-      ok: false,
-      error: "We couldn't find an order matching that order number and phone number.",
-    };
-  }
-  return { ok: true, order };
 }

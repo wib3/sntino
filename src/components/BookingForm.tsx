@@ -141,8 +141,8 @@ export function BookingForm({ services, live }: Props) {
           </span>
         </p>
         <div className="mt-7 flex flex-wrap justify-center gap-3">
-          <a href="/track" className="btn btn-primary">
-            Track this order
+          <a href="/account" className="btn btn-primary">
+            View my orders
           </a>
           <button type="button" onClick={resetForm} className="btn btn-secondary">
             Book another pickup

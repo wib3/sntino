@@ -39,14 +39,14 @@ export const bookingSchema = z.object({
     .max(30),
 });
 
-export const trackingSchema = z.object({
-  order_no: z
-    .string()
-    .trim()
-    .min(1, "Enter your order number.")
-    .max(30)
-    .regex(/^[A-Za-z0-9-]+$/, "Order numbers contain letters, digits and dashes."),
+export const accountSchema = z.object({
+  full_name: z.string().trim().min(2, "Enter your full name.").max(120),
+  email: z.email("Enter a valid email address."),
   phone,
+  password: z
+    .string()
+    .min(8, "Password must be at least 8 characters.")
+    .max(100),
 });
 
 export const serviceFormSchema = z.object({
@@ -62,7 +62,7 @@ export const serviceFormSchema = z.object({
 
 export type BookingInput = z.infer<typeof bookingSchema>;
 export type BookingItemInput = z.infer<typeof bookingItemSchema>;
-export type TrackingInput = z.infer<typeof trackingSchema>;
+export type AccountInput = z.infer<typeof accountSchema>;
 export type ServiceFormInput = z.infer<typeof serviceFormSchema>;
 
 /** Turns a zod error into a single readable message (first issue). */
