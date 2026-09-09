@@ -2,7 +2,7 @@ import Link from "next/link";
 import { redirect } from "next/navigation";
 import type { Metadata } from "next";
 import { getAdminSession } from "@/lib/require-admin";
-import { getAdminDashboard, getOrderItemCounts } from "@/lib/queries";
+import { getAdminDashboard, ADMIN_PER_PAGE } from "@/lib/queries";
 import { formatDate, formatDateTime, prettyPhone } from "@/lib/format";
 import { FLOW, STATUS_COLOR, STATUS_LABEL } from "@/lib/status";
 import type { OrderStatus } from "@/lib/types";
@@ -12,7 +12,7 @@ export const metadata: Metadata = {
   robots: { index: false },
 };
 
-const PER_PAGE = 25;
+const PER_PAGE = ADMIN_PER_PAGE;
 const FILTERS: ("all" | OrderStatus)[] = ["all", ...FLOW, "cancelled"];
 
 const STATUS_CARDS: { status: OrderStatus }[] = [
@@ -61,18 +61,15 @@ export default async function AdminDashboardPage({
   const dashboard = await getAdminDashboard(session.supabase, {
     status: filter,
     q: q || undefined,
+    page: requestedPage,
+    perPage: PER_PAGE,
   });
 
-  const rows = dashboard.rows;
-  const total = rows.length;
-  const totalPages = Math.max(1, Math.ceil(total / PER_PAGE));
-  const page = Math.min(requestedPage, totalPages);
+  const visible = dashboard.rows;
+  const total = dashboard.total;
+  const totalPages = dashboard.totalPages;
+  const page = dashboard.page;
   const start = (page - 1) * PER_PAGE;
-  const visible = rows.slice(start, start + PER_PAGE);
-  const itemCounts = await getOrderItemCounts(
-    session.supabase,
-    visible.map((o) => o.id)
-  );
 
   const allCount = Object.values(dashboard.byStatus).reduce((a, b) => a + b, 0);
   const searching = q.length > 0;
@@ -293,7 +290,7 @@ export default async function AdminDashboardPage({
                       </p>
                     </td>
                     <td className="px-5 py-3.5 text-center text-slate-600">
-                      {itemCounts[o.id] ?? 0}
+                      {o.item_count}
                     </td>
                     <td className="px-5 py-3.5">
                       <span className={`chip ${STATUS_COLOR[o.status]}`}>
@@ -344,12 +341,6 @@ export default async function AdminDashboardPage({
         </div>
       )}
 
-      {total > 0 && (
-        <p className="mt-4 text-xs text-slate-400">
-          Cards and the table cover the most recent 1,000 orders. Search by an
-          exact order number to reach older ones.
-        </p>
-      )}
     </div>
   );
 }

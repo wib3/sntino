@@ -1,9 +1,8 @@
 import "server-only";
 
 import { getAdminClient, isDbAvailable } from "@/lib/supabase/admin";
-import { defaultServices } from "@/lib/site";
+import { defaultServices, site } from "@/lib/site";
 import {
-  ORDER_STATUSES,
   type OrderDetail,
   type OrderStatus,
   type OrderStatusHistory,
@@ -192,12 +191,8 @@ async function loadOrderDetail(
 
 /* ------------------------------ Admin dashboard ------------------------------ */
 
-/** Recent orders the dashboard cards/table consider. PostgREST caps a response
- * at about this many rows anyway; counts below are reduced from this window. */
-const DASHBOARD_WINDOW = 1000;
-
-/** Cap on the whole-table order_no lookup for searches (see deepOrderNoLookup). */
-const DEEP_LOOKUP_LIMIT = 100;
+/** Default rows per dashboard page. */
+export const ADMIN_PER_PAGE = 25;
 
 /** A customer as embedded on dashboard rows (summary only). */
 export interface AdminOrderCustomer {
@@ -206,10 +201,9 @@ export interface AdminOrderCustomer {
   phone: string;
   email: string | null;
   address: string | null;
-  created_at: string;
 }
 
-/** A dashboard row: order + its customer. Items are fetched per page instead. */
+/** A dashboard row: order + its customer + the order's total item count. */
 export interface AdminOrderRow {
   id: string;
   order_no: string;
@@ -221,156 +215,150 @@ export interface AdminOrderRow {
   created_at: string;
   updated_at: string;
   customer: AdminOrderCustomer;
+  /** Sum of item quantities on this order. */
+  item_count: number;
 }
 
 export interface AdminDashboardResult {
-  /** Rows narrowed by search + the active status chip, newest first. */
+  /** The requested page of matching rows, newest first. */
   rows: AdminOrderRow[];
-  /** Per-status counts over the search-narrowed pool (stable while a status
-   * chip narrows the table below). Includes cancelled. */
+  /** Per-status counts over the search-narrowed set (all statuses, so a status
+   * chip narrows the table without moving the cards). */
   byStatus: Record<OrderStatus, number>;
-  /** Orders placed today within the search-narrowed pool. */
+  /** Orders placed today (business timezone) within the search-narrowed set. */
   newToday: number;
+  /** Exact number of rows matching search + status filter. */
+  total: number;
+  /** 1-based page actually returned (clamped into range). */
+  page: number;
+  totalPages: number;
 }
 
-/** Shared select: order columns plus the embedded customer (no items/history). */
-const ADMIN_ROW_SELECT = [
-  "id, order_no, customer_id, status, pickup_date, pickup_time_window,",
-  "special_instructions, created_at, updated_at,",
-  "customer:customers(id, full_name, phone, email, address, created_at)",
-].join(" ");
-
-/** PostgREST `ilike` treats `%`/`_` literally only when backslash-escaped. */
-function escapeLike(s: string): string {
-  return s.replace(/[\\%_]/g, (c) => `\\${c}`);
+/** One row as returned by the admin_search_orders RPC (flat customer columns). */
+interface SearchRpcRow {
+  id: string;
+  order_no: string;
+  customer_id: string;
+  status: OrderStatus;
+  pickup_date: string;
+  pickup_time_window: string;
+  special_instructions: string | null;
+  created_at: string;
+  updated_at: string;
+  customer_full_name: string;
+  customer_phone: string;
+  customer_email: string | null;
+  customer_address: string | null;
+  item_count: number | string;
+  total_count: number | string;
 }
 
-function emptyStatusCounts(): Record<OrderStatus, number> {
-  return Object.fromEntries(ORDER_STATUSES.map((s) => [s, 0])) as Record<
-    OrderStatus,
-    number
-  >;
+/** One row from the admin_order_stats RPC. */
+interface StatsRpcRow {
+  received: number | string;
+  cleaning: number | string;
+  ready: number | string;
+  delivered: number | string;
+  cancelled: number | string;
+  new_today: number | string;
+  total: number | string;
 }
 
-function isToday(iso: string): boolean {
-  const d = new Date(iso);
-  if (Number.isNaN(d.getTime())) return false;
-  const now = new Date();
-  return (
-    d.getFullYear() === now.getFullYear() &&
-    d.getMonth() === now.getMonth() &&
-    d.getDate() === now.getDate()
-  );
-}
-
-/** Does a dashboard row match the search? Order no / customer name use a
- * case-insensitive substring; phone matches on digits only (rows are stored
- * normalized to digits, so a formatted query still hits). */
-function matchesQuery(row: AdminOrderRow, q: string): boolean {
-  const needle = q.toLowerCase();
-  if (row.order_no.toLowerCase().includes(needle)) return true;
-  if (row.customer.full_name.toLowerCase().includes(needle)) return true;
-  const digits = q.replace(/\D/g, "");
-  return digits.length >= 3 && row.customer.phone.includes(digits);
-}
-
-/** Whole-table order_no lookup, newest first — reaches orders older than the
- * recent window so a search by number still finds them. */
-async function deepOrderNoLookup(
-  supabase: ReturnType<typeof getAdminClient>,
-  q: string
-): Promise<AdminOrderRow[]> {
-  const { data } = await supabase
-    .from("orders")
-    .select(ADMIN_ROW_SELECT)
-    .ilike("order_no", `%${escapeLike(q)}%`)
-    .order("created_at", { ascending: false })
-    .limit(DEEP_LOOKUP_LIMIT);
-  return (data ?? []) as unknown as AdminOrderRow[];
+/** Re-nests the RPC's flat customer columns into the shape pages consume. */
+function toAdminRow(r: SearchRpcRow): AdminOrderRow {
+  return {
+    id: r.id,
+    order_no: r.order_no,
+    customer_id: r.customer_id,
+    status: r.status,
+    pickup_date: r.pickup_date,
+    pickup_time_window: r.pickup_time_window,
+    special_instructions: r.special_instructions,
+    created_at: r.created_at,
+    updated_at: r.updated_at,
+    item_count: Number(r.item_count ?? 0),
+    customer: {
+      id: r.customer_id,
+      full_name: r.customer_full_name,
+      phone: r.customer_phone,
+      email: r.customer_email,
+      address: r.customer_address,
+    },
+  };
 }
 
 /**
- * Data for the admin dashboard: the most recent ~1,000 orders (customer
- * embedded, no items) reduced in JS — fine at a cleaners' scale. Search narrows
- * by order no / customer name / phone; order-no matches older than the window
- * are pulled in via an extra whole-table `ilike` lookup and merged, so typing an
- * exact number always finds it. Stat counts come from the search-narrowed pool
- * (all statuses); the caller applies `status` to filter the returned rows.
+ * Data for the admin dashboard. Search, status filtering, pagination and the
+ * stat-card counts all run in Postgres (migration 0004), so results are exact
+ * at any table size rather than limited to a recent window.
+ *
+ * Both RPCs are SECURITY INVOKER, so they execute under the caller's RLS —
+ * pass the *cookie-session* admin client here, not the service-role client.
+ *
+ * Counts apply the search but not the status filter, matching the UI: picking a
+ * status chip narrows the table without moving the cards above it.
  */
 export async function getAdminDashboard(
   supabase: ReturnType<typeof getAdminClient>,
-  opts: { status?: OrderStatus | "all"; q?: string } = {}
+  opts: {
+    status?: OrderStatus | "all";
+    q?: string;
+    page?: number;
+    perPage?: number;
+  } = {}
 ): Promise<AdminDashboardResult> {
-  const filter = opts.status ?? "all";
-  const q = (opts.q ?? "").trim();
+  const status = opts.status && opts.status !== "all" ? opts.status : null;
+  const q = (opts.q ?? "").trim() || null;
+  const perPage = Math.max(1, opts.perPage ?? ADMIN_PER_PAGE);
+  const requestedPage = Math.max(1, Math.floor(opts.page ?? 1));
 
-  // 1. Window: the most recent orders, newest first.
-  const { data: windowData, error: windowErr } = await supabase
-    .from("orders")
-    .select(ADMIN_ROW_SELECT)
-    .order("created_at", { ascending: false })
-    .limit(DASHBOARD_WINDOW);
-  if (windowErr) throw new Error("Could not load the dashboard.");
-  const windowRows = (windowData ?? []) as unknown as AdminOrderRow[];
+  const [statsRes, firstPage] = await Promise.all([
+    supabase.rpc("admin_order_stats", { p_q: q, p_tz: site.timezone }),
+    supabase.rpc("admin_search_orders", {
+      p_q: q,
+      p_status: status,
+      p_limit: perPage,
+      p_offset: (requestedPage - 1) * perPage,
+    }),
+  ]);
 
-  // 2. Narrow the window by search (order no / name / phone).
-  const pool = q ? windowRows.filter((r) => matchesQuery(r, q)) : windowRows;
+  if (statsRes.error) throw new Error("Could not load the dashboard.");
+  if (firstPage.error) throw new Error("Could not load the dashboard.");
 
-  // 3. Stat counts over the search-narrowed pool, all statuses.
-  const byStatus = emptyStatusCounts();
-  for (const r of pool) byStatus[r.status] += 1;
-  const newToday = pool.filter((r) => isToday(r.created_at)).length;
+  const stats = ((statsRes.data ?? [])[0] ?? null) as StatsRpcRow | null;
+  const byStatus = {
+    received: Number(stats?.received ?? 0),
+    cleaning: Number(stats?.cleaning ?? 0),
+    ready: Number(stats?.ready ?? 0),
+    delivered: Number(stats?.delivered ?? 0),
+    cancelled: Number(stats?.cancelled ?? 0),
+  } satisfies Record<OrderStatus, number>;
 
-  // 4. Apply the active status chip to the table rows.
-  let rows = filter === "all" ? pool : pool.filter((r) => r.status === filter);
+  let raw = (firstPage.data ?? []) as SearchRpcRow[];
+  const total = Number(raw[0]?.total_count ?? 0);
+  const totalPages = Math.max(1, Math.ceil(total / perPage));
 
-  // 5. Merge whole-table order_no matches not already in the window, so a
-  //    number from before the ~1,000-order window still shows up. Keep the
-  //    window rows as-is; only append deep-lookup rows that are genuinely new
-  //    (a dedupe set seeded with the current rows must not also drop them).
-  if (q) {
-    const known = new Set(rows.map((r) => r.id));
-    const extra = (await deepOrderNoLookup(supabase, q)).filter(
-      (r) => !known.has(r.id) && (filter === "all" || r.status === filter)
-    );
-    rows = [...rows, ...extra].sort((a, b) =>
-      a.created_at < b.created_at ? 1 : -1
-    );
-
-    // Belt-and-braces: if the (bounded) partial lookup didn't surface an exact
-    // order-number match, fetch it directly — the number is unique.
-    if (!rows.some((r) => r.order_no.toLowerCase() === q.toLowerCase())) {
-      const lookup = await supabase
-        .from("orders")
-        .select(ADMIN_ROW_SELECT)
-        .eq("order_no", q)
-        .maybeSingle();
-      const exact = (lookup.data ?? null) as AdminOrderRow | null;
-      if (exact && (filter === "all" || exact.status === filter)) {
-        rows = [exact, ...rows];
-      }
-    }
+  // A page number past the end (stale link, or the result set shrank) would
+  // otherwise render an empty table — re-fetch the last real page instead.
+  let page = requestedPage;
+  if (raw.length === 0 && total > 0 && requestedPage > totalPages) {
+    page = totalPages;
+    const retry = await supabase.rpc("admin_search_orders", {
+      p_q: q,
+      p_status: status,
+      p_limit: perPage,
+      p_offset: (page - 1) * perPage,
+    });
+    if (retry.error) throw new Error("Could not load the dashboard.");
+    raw = (retry.data ?? []) as SearchRpcRow[];
   }
 
-  return { rows, byStatus, newToday };
-}
-
-/**
- * Total item count (sum of quantities) per order for a set of order ids —
- * fetched only for the orders on the dashboard page actually being shown.
- */
-export async function getOrderItemCounts(
-  supabase: ReturnType<typeof getAdminClient>,
-  orderIds: string[]
-): Promise<Record<string, number>> {
-  const totals: Record<string, number> = {};
-  if (orderIds.length === 0) return totals;
-  const { data } = await supabase
-    .from("order_items")
-    .select("order_id, quantity")
-    .in("order_id", orderIds);
-  for (const item of data ?? []) {
-    totals[item.order_id] = (totals[item.order_id] ?? 0) + Number(item.quantity);
-  }
-  return totals;
+  return {
+    rows: raw.map(toAdminRow),
+    byStatus,
+    newToday: Number(stats?.new_today ?? 0),
+    total,
+    page,
+    totalPages,
+  };
 }

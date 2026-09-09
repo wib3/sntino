@@ -20,6 +20,11 @@ export const env = {
   notificationsFrom:
     process.env.NOTIFICATIONS_FROM ??
     "Sntino Cleaners <onboarding@resend.dev>",
+  /** Public base URL, used to build absolute links in outbound email. */
+  siteUrl: (process.env.NEXT_PUBLIC_SITE_URL ?? "http://localhost:3000").replace(
+    /\/+$/,
+    ""
+  ),
 };
 
 /** True once real (non-placeholder) Supabase credentials are present. */

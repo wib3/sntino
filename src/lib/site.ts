@@ -10,6 +10,10 @@ export const site = {
     "dry cleaning, and expert garment care with pickup and delivery.",
   currency: "USD",
   locale: "en-US",
+  /** IANA zone the shop runs on. Decides what "today" means for admin stats,
+   * so the count doesn't follow whichever timezone the database happens to be
+   * configured with. */
+  timezone: "America/Chicago",
 
   contact: {
     phone: "(555) 014-7886",
