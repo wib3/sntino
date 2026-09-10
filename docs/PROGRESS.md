@@ -4,7 +4,7 @@ The living record of where the work stands. The [README](../README.md) describes
 the app as it *is*; this file records how it got there, what is still open, and
 why each open item is open.
 
-**Last updated:** Sep 9, 2026
+**Last updated:** Sep 10, 2026
 
 ---
 
@@ -13,24 +13,41 @@ why each open item is open.
 `main` is green: `npx tsc --noEmit`, `npx eslint` and `npm test` (41 tests) all
 pass. The customer loop (sign up → book → dashboard → order detail → timeline)
 and the admin loop (stat cards → search → advance status → notify) are both
-complete.
+complete — and migration 0004 is applied and verified end-to-end.
 
-### 🔴 One blocking action before the admin dashboard works
+### ✅ Migration 0004 applied and verified (Sep 10, 2026)
 
-**Apply `supabase/migrations/0004_admin_search.sql` in the Supabase SQL Editor.**
+Applied in the Supabase SQL Editor (success, no rows — expected for DDL).
+Verified two independent ways:
 
-This session moved admin search into Postgres. `src/lib/queries.ts` now calls
-`admin_search_orders` and `admin_order_stats`, which only exist after 0004 runs.
-Until then `/admin` throws "Could not load the dashboard."
+- **RPC probe (anon key):** both functions now return
+  `42501 permission denied for function …` — they exist *and* `EXECUTE` is
+  revoked from `anon`, exactly as 0004 specifies. Before the migration each
+  returned `Could not find the function`.
+- **Browser smoke test:** passed — the admin search step returned rows for the
+  smoke order number (`SNT-2026-0016`) from the dashboard and advanced it to
+  `cleaning`. Residue cleaned with `cleanup-smoke -- --confirm`; verified zero
+  smoke rows remain.
 
-This could not be done from here: DDL cannot be applied through the app or a
-script, because the service-role key goes through PostgREST, which does not
-execute DDL. There is no `psql` and no database password on the dev machine.
-Verified the functions are absent by calling both RPCs — each returned
-`Could not find the function`.
+---
 
-After applying, sanity-check `/admin`: cards populate, search by order number and
-by customer name both return rows, and pagination pages through.
+## Sep 10, 2026 — this session
+
+### 1. Migration 0004 applied and verified — ✅ done
+
+See "Current state" above. The blocking action is cleared: the RPC probe and the
+browser smoke test both confirm the functions are live and permission-locked.
+
+### 2. Browser smoke test re-run — ✅ done
+
+Ran green (`npm run smoke`): sign up → book `SNT-2026-0016` → dashboard → admin
+sign-in → search by order number → advance to `cleaning`. The search step opens
+the order from the search results, exercising `admin_search_orders` through the
+real UI. Cleanup re-ran and verified zero smoke rows remain.
+
+`/tmp/smoke-admin.env` was recreated (the note of `smoke-admin@example.com`'s
+password had been lost). The password was reset via
+`auth.admin.updateUserById`; the account itself was untouched.
 
 ---
 
@@ -75,7 +92,7 @@ exist. Re-running discovery reports zero smoke rows.
 this cleanup ran — the script's pattern provably cannot match that address, so
 it was removed at some earlier point, not by this run.
 
-### 2. Admin search moved into Postgres — ⚠️ code done, migration not applied
+### 2. Admin search moved into Postgres — ✅ code done, migration applied
 
 **Why.** The dashboard fetched the most recent ~1,000 orders and filtered and
 counted them in JavaScript. That meant orders past the window were invisible to
@@ -178,17 +195,9 @@ changes, import it directly instead.
 
 ### Next up
 
-1. **Apply migration 0004** (see the blocking action above). Nothing else should
-   start until the dashboard is verified working.
-2. **Re-run the browser smoke test** — `npm run dev`, then
-   `npm run smoke -- <adminEmail> <adminPassword>`. It exercises the admin
-   search path, so it is the real end-to-end check that 0004 landed correctly.
-   It was *not* run this session: it needs a live dev server and the migration.
-   Clean up after it with `npm run cleanup-smoke -- --confirm`.
-3. **Recreate `/tmp/smoke-admin.env`** if you want the throwaway admin
-   credentials on hand again — the file is gone from this machine. The
-   `smoke-admin@example.com` account still exists; only the local note of its
-   password was lost.
+All three items from the previous entry are done (Sep 10): 0004 applied and
+verified, smoke test re-run green, and `/tmp/smoke-admin.env` recreated. The
+only open work is the Deferred list below.
 
 ### Deferred, with reasons
 

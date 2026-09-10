@@ -16,21 +16,6 @@ server components.
 
 ---
 
-## ⚠️ Before this branch runs: apply migration 0004
-
-`src/lib/queries.ts` now calls two Postgres functions that ship in
-`supabase/migrations/0004_admin_search.sql`. **Until that migration is applied,
-the admin dashboard will error** ("Could not load the dashboard").
-
-Paste `supabase/migrations/0004_admin_search.sql` into the Supabase **SQL
-Editor** and run it. DDL cannot be applied from the app or from a script — the
-service-role key goes through PostgREST, which does not execute DDL.
-
-Everything else on this branch (public site, sign-up, booking, customer
-dashboard, order detail, notifications) works without it.
-
----
-
 ## Features
 
 - **Public site** — Home, Services, Pricing, About, Contact.
@@ -255,7 +240,8 @@ Push to `main` to deploy.
 ## Troubleshooting
 
 - **Admin dashboard errors with "Could not load the dashboard."** Migration
-  `0004` hasn't been applied — see the banner at the top of this file.
+  `0004` hasn't been applied — run `0004_admin_search.sql` (see
+  "Apply migrations").
 - **Pages say "database isn't connected".** `.env.local` keys are placeholders,
   or `src/lib/env.ts` rejects their format. Note that
   `NEXT_PUBLIC_SUPABASE_URL` must be the real project URL, not
