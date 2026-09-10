@@ -49,6 +49,15 @@ real UI. Cleanup re-ran and verified zero smoke rows remain.
 password had been lost). The password was reset via
 `auth.admin.updateUserById`; the account itself was untouched.
 
+### 3. Shell PATH fix — ✅ done
+
+Node.js (22.14.0 in `~/.local/node`) was previously added to `~/.zshrc`, which
+only loads in interactive shells. Non-interactive shells — cron, IDE tasks, and
+this agent's shell — couldn't see `node`/`npm`. Moved both PATH exports
+(`~/.local/bin` and `~/.local/node/bin`) into `~/.zshenv` (sourced by every zsh,
+including non-interactive), with dedupe guards, and pointed `~/.zshrc` at them.
+Verified in interactive, non-interactive and nested shells. README updated.
+
 ---
 
 ## Sep 9, 2026 — this session
@@ -167,7 +176,8 @@ changes, import it directly instead.
 - The dev machine had **no Node.js at all** and no `node_modules`; `.env.local`
   was also missing (it is gitignored and had not survived). Installed Node
   22.14.0 into `~/.local/node` (no root needed) and appended it to `~/.zshrc`.
-  The README documents this.
+  The README documents this. (Sep 10: the PATH export was moved to `~/.zshenv`
+  so non-interactive shells see `node` too — see the Sep 10 session notes.)
 - `.env.local` was reconstructed from the keys you supplied. Its
   `NEXT_PUBLIC_SUPABASE_URL` had been left as the placeholder while the two JWTs
   were real, which made every script fail the credential guard; set to

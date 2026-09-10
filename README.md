@@ -52,7 +52,10 @@ user-local install works without root:
 curl -fsSL -o /tmp/node.tar.xz https://nodejs.org/dist/v22.14.0/node-v22.14.0-linux-x64.tar.xz
 mkdir -p ~/.local && tar -xJf /tmp/node.tar.xz -C ~/.local
 mv ~/.local/node-v22.14.0-linux-x64 ~/.local/node
-echo 'export PATH="$HOME/.local/node/bin:$PATH"' >> ~/.zshrc   # or ~/.bashrc
+# zsh: append to ~/.zshenv, not ~/.zshrc, so non-interactive shells
+# (cron, IDE tasks, scripts) see node too.
+echo 'export PATH="$HOME/.local/node/bin:$PATH"' >> ~/.zshenv
+# bash: echo 'export PATH="$HOME/.local/node/bin:$PATH"' >> ~/.bashrc
 ```
 
 ### 2. Install and configure
