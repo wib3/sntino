@@ -3,9 +3,9 @@
  * Centralized fetch client for talking to the Go core REST API.
  */
 
-// If running in development with default ports:
-const API_BASE = window.location.hostname === "localhost" || window.location.hostname === "127.0.0.1"
-  ? "http://localhost:8080/api/v1"
+// Uses the relative reverse proxy in Docker (/api/v1) or localhost:8085 if opened directly
+const API_BASE = window.location.protocol === "file:"
+  ? "http://localhost:8085/api/v1"
   : "/api/v1";
 
 function getAuthToken() {
