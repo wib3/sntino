@@ -1,0 +1,161 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Staff Admin Dashboard — Sntino Cleaners</title>
+  <link rel="stylesheet" href="/css/style.css">
+  <link rel="stylesheet" href="/css/components.css">
+  <style>
+    .filter-pills {
+      display: flex;
+      gap: 8px;
+      flex-wrap: wrap;
+      margin-bottom: 20px;
+    }
+    .filter-pill {
+      background: #ffffff;
+      border: 1px solid var(--border-subtle);
+      border-radius: 9999px;
+      padding: 6px 14px;
+      font-size: 0.85rem;
+      font-weight: 600;
+      color: var(--text-muted);
+      cursor: pointer;
+      transition: var(--transition);
+    }
+    .filter-pill:hover, .filter-pill.active {
+      background: var(--primary);
+      color: #ffffff;
+      border-color: var(--primary);
+    }
+  </style>
+</head>
+<body>
+
+  <header class="navbar">
+    <div class="container nav-container">
+      <a href="/admin.html" class="brand">
+        <div class="brand-badge">S</div>
+        <span>Sntino Staff Admin</span>
+      </a>
+      <ul class="nav-links">
+        <li><a href="/admin.html" class="nav-link active">Orders Dashboard</a></li>
+        <li><a href="/" class="nav-link" target="_blank">View Public Site ↗</a></li>
+      </ul>
+      <div class="nav-actions">
+        <button onclick="handleLogout()" class="btn btn-secondary btn-sm">Sign Out</button>
+      </div>
+    </div>
+  </header>
+
+  <div class="container" style="padding-top: 36px; padding-bottom: 60px;">
+    
+    <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 24px;">
+      <div>
+        <h1 style="font-size: 1.8rem; font-weight: 800; color: var(--secondary);">Order Management</h1>
+        <p style="color: var(--text-muted); font-size: 0.95rem;">Monitor pickups, advance garments, and notify customers.</p>
+      </div>
+      <div>
+        <button class="btn btn-secondary btn-sm" onclick="loadAdminDashboard()">↻ Refresh</button>
+      </div>
+    </div>
+
+    <!-- Stat Cards Grid -->
+    <div class="stats-grid">
+      <div class="stat-card">
+        <div class="stat-label">Received</div>
+        <div class="stat-value" id="stat-received" style="color: var(--status-received);">0</div>
+      </div>
+      <div class="stat-card">
+        <div class="stat-label">In Cleaning</div>
+        <div class="stat-value" id="stat-cleaning" style="color: var(--status-cleaning);">0</div>
+      </div>
+      <div class="stat-card">
+        <div class="stat-label">Ready for Pickup</div>
+        <div class="stat-value" id="stat-ready" style="color: var(--status-ready);">0</div>
+      </div>
+      <div class="stat-card">
+        <div class="stat-label">Delivered</div>
+        <div class="stat-value" id="stat-delivered" style="color: var(--status-delivered);">0</div>
+      </div>
+      <div class="stat-card">
+        <div class="stat-label">New Today</div>
+        <div class="stat-value" id="stat-new-today" style="color: var(--primary);">0</div>
+      </div>
+      <div class="stat-card">
+        <div class="stat-label">All-Time Total</div>
+        <div class="stat-value" id="stat-total" style="color: var(--secondary);">0</div>
+      </div>
+    </div>
+
+    <!-- Search & Filter Bar -->
+    <div class="card" style="padding: 16px 20px; margin-bottom: 20px;">
+      <div style="display: flex; gap: 14px; flex-wrap: wrap; justify-content: space-between; align-items: center;">
+        <div style="flex: 1; min-width: 260px;">
+          <input type="text" id="admin-search" class="form-input" placeholder="🔍 Search order #, customer name, or phone..." />
+        </div>
+        <div class="filter-pills" style="margin-bottom: 0;">
+          <button class="filter-pill active" data-status="all" onclick="setStatusFilter('all')">All</button>
+          <button class="filter-pill" data-status="received" onclick="setStatusFilter('received')">Received</button>
+          <button class="filter-pill" data-status="cleaning" onclick="setStatusFilter('cleaning')">Cleaning</button>
+          <button class="filter-pill" data-status="ready" onclick="setStatusFilter('ready')">Ready</button>
+          <button class="filter-pill" data-status="delivered" onclick="setStatusFilter('delivered')">Delivered</button>
+          <button class="filter-pill" data-status="cancelled" onclick="setStatusFilter('cancelled')">Cancelled</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Loading State -->
+    <div id="admin-loading" style="text-align: center; padding: 40px; color: var(--text-muted);">
+      Loading orders from database...
+    </div>
+
+    <!-- Empty State -->
+    <div id="admin-empty" class="card" style="display: none; text-align: center; padding: 40px;">
+      <p style="font-weight: 600; color: var(--text-muted);">No orders match your filter criteria.</p>
+    </div>
+
+    <!-- Orders Table -->
+    <div class="table-wrapper">
+      <table class="table">
+        <thead>
+          <tr>
+            <th>Order No</th>
+            <th>Customer</th>
+            <th>Pickup Scheduled</th>
+            <th>Garments & Total</th>
+            <th>Status</th>
+            <th>Actions</th>
+          </tr>
+        </thead>
+        <tbody id="orders-table-body">
+          <!-- Populated by /js/admin.js -->
+        </tbody>
+      </table>
+    </div>
+
+    <!-- Pagination Controls -->
+    <div id="pagination-controls" style="display: none; justify-content: space-between; align-items: center; margin-top: 20px;">
+      <button id="prev-page-btn" class="btn btn-secondary btn-sm" onclick="changePage(-1)">← Previous</button>
+      <span id="page-indicator" style="font-size: 0.85rem; color: var(--text-muted); font-weight: 600;"></span>
+      <button id="next-page-btn" class="btn btn-secondary btn-sm" onclick="changePage(1)">Next →</button>
+    </div>
+
+  </div>
+
+  <!-- Admin Order Action Modal -->
+  <div id="admin-order-modal" class="modal-overlay">
+    <div class="modal-content">
+      <div id="admin-modal-content"></div>
+      <div style="text-align: right; margin-top: 24px;">
+        <button class="btn btn-secondary btn-sm" onclick="closeAdminModal()">Close</button>
+      </div>
+    </div>
+  </div>
+
+  <script src="/js/api.js"></script>
+  <script src="/js/auth.js"></script>
+  <script src="/js/admin.js"></script>
+</body>
+</html>
