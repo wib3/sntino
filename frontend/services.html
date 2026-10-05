@@ -1,0 +1,86 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Services & Pricing — Sntino Cleaners</title>
+  <link rel="stylesheet" href="/css/style.css">
+  <link rel="stylesheet" href="/css/components.css">
+</head>
+<body>
+
+  <header class="navbar">
+    <div class="container nav-container">
+      <a href="/" class="brand">
+        <div class="brand-badge">S</div>
+        <span>Sntino Cleaners</span>
+      </a>
+      <ul class="nav-links">
+        <li><a href="/" class="nav-link">Home</a></li>
+        <li><a href="/services.html" class="nav-link active">Services & Pricing</a></li>
+        <li><a href="/book.html" class="nav-link">Book Pickup</a></li>
+      </ul>
+      <div class="nav-actions" id="nav-actions">
+        <a href="/login.html" class="nav-link">Sign In</a>
+        <a href="/book.html" class="btn btn-primary btn-sm">Book Pickup</a>
+      </div>
+    </div>
+  </header>
+
+  <div class="container" style="padding-top: 48px;">
+    <div style="text-align: center; margin-bottom: 40px;">
+      <span class="hero-eyebrow">Transparent Pricing</span>
+      <h1 class="hero-title" style="font-size: 2rem;">Dry Cleaning & Laundry Services</h1>
+      <p class="hero-subtitle">All prices are fixed and transparent. We never charge surprise delivery fees.</p>
+    </div>
+
+    <div id="services-loading" style="text-align: center; color: var(--text-muted); padding: 40px;">
+      Loading current price list from database...
+    </div>
+
+    <div id="services-grid" class="services-grid" style="display: none;"></div>
+
+    <div style="text-align: center; margin-top: 48px;">
+      <a href="/book.html" class="btn btn-primary" style="padding: 12px 32px; font-size: 1.05rem;">
+        Schedule a Pickup Now
+      </a>
+    </div>
+  </div>
+
+  <footer class="footer">
+    <div class="container">
+      <p style="font-weight: 600; color: var(--secondary); margin-bottom: 6px;">Sntino Cleaners</p>
+      <p>Cleaned with care · Delivered with pride · (555) 0199</p>
+    </div>
+  </footer>
+
+  <script src="/js/api.js"></script>
+  <script src="/js/auth.js"></script>
+  <script>
+    document.addEventListener("DOMContentLoaded", async () => {
+      const grid = document.getElementById("services-grid");
+      const loading = document.getElementById("services-loading");
+
+      try {
+        const services = await apiRequest("/services");
+        loading.style.display = "none";
+        grid.style.display = "grid";
+
+        grid.innerHTML = services.map(s => `
+          <div class="card service-card">
+            <div class="service-card-header">
+              <h3 class="service-title">${s.name}</h3>
+              <p class="service-desc">${s.description || 'Premium gentle fabric cleaning and pressing.'}</p>
+            </div>
+            <div>
+              <div class="service-price">${formatMoney(s.base_price)} <span class="service-unit">/ ${s.unit}</span></div>
+            </div>
+          </div>
+        `).join("");
+      } catch (err) {
+        loading.innerHTML = `<p class="alert alert-error">Failed to load services: ${err.message}</p>`;
+      }
+    });
+  </script>
+</body>
+</html>
