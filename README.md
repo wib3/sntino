@@ -1,5 +1,7 @@
 # Sntino Cleaners
 
+[![CI](https://github.com/wib3/sntino/actions/workflows/ci.yml/badge.svg)](https://github.com/wib3/sntino/actions/workflows/ci.yml)
+
 A full-stack web app for a dry cleaning business — customer accounts, online
 booking, a customer order dashboard, an admin dashboard, and email notifications
 on status changes.
